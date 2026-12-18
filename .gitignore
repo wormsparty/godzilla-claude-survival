@@ -1,0 +1,5 @@
+/target*
+/screenshots
+/saves
+# Image de référence : sert au style, ne doit jamais entrer dans le dépôt.
+/Untitled-1.png

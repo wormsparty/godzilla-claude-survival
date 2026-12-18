@@ -1,0 +1,9 @@
+# L'éditeur de liens lld est déjà celui de rustc par défaut sous Linux x86_64 (depuis 1.90).
+[alias]
+dev = "run -p game_app --features dev"
+lint = "clippy --workspace --all-targets -- -D warnings"
+wasm = "check -p game_core -p game_client --target wasm32-unknown-unknown"
+
+[env]
+# Les assets sont à la racine du dépôt, quelle que soit la crate lancée par Cargo.
+BEVY_ASSET_ROOT = { value = "", relative = true }

@@ -1,0 +1,6 @@
+// Textes du jeu en français.
+(
+    texts: {
+        "title.start": "Appuyer pour commencer",
+    },
+)

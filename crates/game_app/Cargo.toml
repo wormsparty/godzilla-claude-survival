@@ -1,0 +1,17 @@
+[package]
+name = "game_app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Liaison dynamique de Bevy : recompilation rapide, à ne pas livrer.
+dev = ["bevy/dynamic_linking"]
+
+[dependencies]
+game_core.workspace = true
+game_client.workspace = true
+bevy.workspace = true

@@ -1,0 +1,50 @@
+// Direction artistique : toutes les valeurs réglables du rendu encré.
+(
+    survival: (
+        ink: "#0B0F12",
+        shade: "#1D3A43",
+        ambience: "#3F6B73",
+        light: "#E9E4CF",
+    ),
+    monster: (
+        ink: "#120805",
+        shade: "#6E1F14",
+        ambience: "#FF4A1C",
+        light: "#FFF1C9",
+    ),
+    // Bascule vers la palette du monstre, puis retour, en secondes.
+    blend_in_seconds: 0.5,
+    blend_out_seconds: 8.0,
+    tones: (
+        // Luminosités qui séparent encre / ombre / ambiance / lumière.
+        bands: (0.16, 0.42, 0.80),
+        // Part de chaque bande occupée par les hachures (0 à 1).
+        hatch_width: 0.62,
+        // Lumière minimale, puis ajout pour les faces tournées vers le ciel.
+        ambient: 0.07,
+        sky_ambient: 0.11,
+    ),
+    hatch: (
+        // Taille à l'écran d'un motif de hachures, en pixels.
+        tile_pixels: 300.0,
+        angle_degrees: 38.0,
+    ),
+    outline: (
+        // Épaisseur pour une image de 1080 lignes.
+        width_pixels: 1.9,
+        // Irrégularité du trait (0 = régulier).
+        irregularity: 0.75,
+        // Distance au-delà de laquelle seules les silhouettes sont tracées.
+        crease_distance: 70.0,
+    ),
+    fog: (start: 90.0, end: 700.0, strength: 0.7),
+    finish: (
+        halftone_pixels: 6.0,
+        paper_grain: 0.05,
+    ),
+    moon: (
+        azimuth_degrees: 9.0,
+        elevation_degrees: 19.0,
+        radius_degrees: 10.5,
+    ),
+)

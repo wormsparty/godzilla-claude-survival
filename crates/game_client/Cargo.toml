@@ -1,0 +1,27 @@
+[package]
+name = "game_client"
+description = "Présentation : rendu, caméra, animation, audio, interface, entrées."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+game_core.workspace = true
+bevy = { workspace = true, features = [
+    "default_app", "3d_bevy_render", "ui_bevy_render", "scene", "default_font",
+    "bevy_winit", "bevy_gilrs", "multi_threaded", "x11", "wayland", "free_camera",
+] }
+leafwing-input-manager.workspace = true
+rand.workspace = true
+rand_pcg.workspace = true
+bevy_kira_audio.workspace = true
+bevy_asset_loader.workspace = true
+serde.workspace = true
+ron.workspace = true
+
+# WebGPU est la seule cible web prévue (voir AGENTS.md, section 7).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { workspace = true, features = ["webgpu"] }

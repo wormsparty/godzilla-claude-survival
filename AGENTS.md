@@ -1,6 +1,6 @@
 # AGENTS.md : jeu de survie / action avec monstre géant
 
-Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : rien n'est implémenté.** Commencer au jalon M0 et cocher les jalons au fur et à mesure.
+Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. Prochain jalon : M2.** Cocher les jalons au fur et à mesure.
 
 Les noms (héroïne, ville, monstre) et les valeurs chiffrées sont des points de départ. Les valeurs doivent vivre dans des fichiers de données, pas dans le code.
 
@@ -48,7 +48,7 @@ Explorer, trouver une ressource ou une clé, choisir entre combattre, contourner
 
 | Action | Clavier / souris | Manette |
 |---|---|---|
-| Déplacement / caméra | ZQSD ou WASD (touches physiques) / souris | Sticks |
+| Déplacement / caméra | WASD (touches physiques, l'utilisateur a un clavier QWERTZ) / souris | Sticks |
 | Viser / tirer | Clic droit / clic gauche | LT / RT |
 | Recharger | R | X |
 | Interagir | E | A |
@@ -178,8 +178,14 @@ Rendu non photoréaliste de type **affiche sérigraphiée à l'encre**. Ce que l
 1. **Matériau `InkMaterial`** (extension du matériau standard) : lumière quantifiée en 3 bandes, choix de couleur dans la palette, hachures par texture de type tonal art map.
 2. **Hachures ancrées à la surface** : UV orientées pour les personnages, triplanaire en espace objet pour les décors. Pas de hachures en espace écran, qui glissent quand la caméra bouge.
 3. **Contours** : post-traitement par détection sur la profondeur et les normales, épaisseur modulée par du bruit stable. Coque inversée en complément pour Inès et Ressac si nécessaire.
-4. **Palette globale** : un uniforme `PaletteBlend` (0 à 1) lu par les matériaux, le ciel, le brouillard et l'interface.
+4. **Palette globale** : une ressource `PaletteBlend` (0 à 1) lue par la passe finale et l'interface.
 5. **Finition** : trame, grain de papier léger. Anticrénelage à valider avec les traits fins.
+
+**Décision prise en M1 :** `InkMaterial` n'écrit pas une couleur mais un *ton* (0 encre, 1 ombre, 2 ambiance, 3 lumière), la profondeur et la normale, dans une cible flottante. La passe `InkPost` trace les contours et traduit les tons en couleurs. Raisons : la bascule de palette peut se répandre à l'écran sans toucher aux matériaux, et aucune prépasse n'est nécessaire. Conséquences :
+
+- Tout objet 3D vu par la caméra du monde doit utiliser `InkMaterial`. Un `StandardMaterial`, un gizmo ou une particule transparente donnerait des couleurs absurdes : utiliser une seconde caméra, ou des formes opaques encrées.
+- Les intensités des lumières sont des valeurs graphiques (autour de 1), pas des lux ni des lumens.
+- Les shaders sont en WESL, le format de Bevy 0.20. Tous les réglages sont dans `assets/data/main.style.ron`.
 
 ## 5. Assets
 
@@ -230,7 +236,8 @@ Versions stables relevées sur crates.io le 2026-12-16. Toutes celles du tableau
 | Réseau, **plus tard** | `bevy_replicon` | 0.45.11 |
 | Transport P2P, **plus tard** | WebRTC, par exemple `matchbox` | `bevy_matchbox` 0.15.0 cible encore Bevy 0.19 |
 
-- Seule la compatibilité déclarée avec Bevy a été vérifiée. La compilation conjointe et le support WASM réel se valident en M0.
+- Validé en M0 : toute la pile compile ensemble, et `cargo check` passe en WASM. L'exécution dans un navigateur n'a pas été testée.
+- `bevy-tnua-avian3d` impose la feature `debug-plugin` d'Avian : `bevy_render` est donc compilé avec `game_core`, mais jamais démarré par lui. Ne pas s'en servir dans `game_core`.
 - Versionner `Cargo.lock`. Ne pas changer de version de Bevy au milieu d'un jalon.
 - L'API de Bevy change à chaque version : consulter la documentation de la **version installée** plutôt que sa mémoire.
 - Avant d'ajouter une dépendance : est-elle compatible WASM, maintenue, et vraiment utile ?
@@ -292,13 +299,14 @@ Modèle prévu : **un joueur héberge et fait autorité**, l'autre se connecte e
 
 Un jalon est terminé quand ses critères sont **vérifiés en lançant le jeu**, pas seulement quand le code compile.
 
-### [ ] M0 : Fondations
+### [x] M0 : Fondations
 Dépôt git, workspace, plugins vides, états, commandes de vérification, profil de compilation rapide (`lld`, liaison dynamique de Bevy en dev). Scène test avec sol, lumière et capsule.
 **Critères :** la fenêtre s'ouvre, les tests passent, `cargo check` WASM passe avec **toute** la pile choisie. Remplacer ici toute dépendance qui bloque.
 
-### [ ] M1 : Preuve de style
+### [x] M1 : Preuve de style (monde et monstre validés par l'utilisateur le 2026-12-18)
 `InkMaterial`, contours, hachures, trame, ciel avec disque lunaire, deux palettes et leur transition, sur des formes simples et une silhouette géante provisoire.
 **Critères :** hachures stables quand la caméra bouge, transition convaincante, 60 images/s. **Montrer des captures à l'utilisateur avant de continuer :** c'est le principal risque artistique.
+**Mesuré (RTX 4060 Ti, 1080p, build de dev) :** 60 images/s, cadence imposée par le compositeur, pour environ 3,5 ms de GPU par image. À remesurer sur un GPU de milieu de gamme.
 
 ### [ ] M2 : Inès et les sensations
 Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, clavier et manette, via `PlayerIntent`. Premier modèle humanoïde et mélange d'animations.
@@ -334,20 +342,22 @@ Trois phases, destruction de l'arène, marques des blessures passées, fin et g�
 
 ## 9. Vérification
 
-Commandes à fournir dès M0, par un `justfile` ou des alias cargo :
+Les alias sont dans `.cargo/config.toml` :
 
 ```
-cargo run -p game_app
+cargo dev                        lance le jeu, Bevy lié dynamiquement
+cargo dev -- --scene style       ouvre une scène (test, style)
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo lint                       clippy, avertissements refusés
 cargo test --workspace
-cargo check -p game_core -p game_client --target wasm32-unknown-unknown
+cargo wasm                       vérifie game_core et game_client en WASM
 ```
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>`, `--seed <n>`, `--screenshot <fichier>`.
-- Raccourcis de debug : téléportation, invincibilité, munitions, forcer une phase du monstre, changer de palette, afficher navigation et collisions.
+- Options de lancement en dev : `--scene <nom>`, `--seed <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--blend <0..1>`, `--camera-offset <x,y,z>`.
+- Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
+- Raccourcis de debug visés : téléportation, invincibilité, munitions, forcer une phase du monstre, changer de palette, afficher navigation et collisions.
 - Pour un changement visuel, produire une capture et la **regarder**.
 
 ## 10. Accessibilité et confort
