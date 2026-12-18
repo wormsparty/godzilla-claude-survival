@@ -15,7 +15,9 @@ use game_core::{
 
 use crate::{platform, render::PaletteBlend};
 
+mod autopilot;
 mod giant;
+mod range;
 mod scenes;
 
 /// Images rendues avant une capture ou une mesure, le temps de compiler les shaders.
@@ -34,6 +36,14 @@ pub struct LaunchOptions {
     pub blend: Option<f32>,
     /// Décale la caméra de la scène, pour comparer deux points de vue.
     pub camera_offset: Vec3,
+    /// Actions tenues par le pilote automatique, voir `autopilot`.
+    pub act: Vec<String>,
+    /// Orientation de départ de la caméra d'épaule : droite, haut, en degrés.
+    pub look: (f32, f32),
+    /// Position de départ du joueur (x, z).
+    pub spawn: Vec2,
+    /// Nombre de captures successives et images entre deux captures.
+    pub frames: Option<(u32, u32)>,
 }
 
 pub struct DevPlugin;
@@ -46,6 +56,7 @@ impl Plugin for DevPlugin {
                 FreeCameraPlugin,
                 RenderDiagnosticsPlugin,
                 scenes::ScenesPlugin,
+                autopilot::AutopilotPlugin,
             ))
             .add_systems(OnEnter(AppState::InGame), apply_launch_options)
             .add_systems(OnEnter(AppState::InGame), restart_count)
@@ -128,13 +139,28 @@ fn automatic_capture(
     frames: Res<FramesShown>,
     mut commands: Commands,
 ) {
-    if let Some(path) = &options.screenshot
-        && frames.0 == WARMUP_FRAMES
-    {
-        platform::capture_window(&mut commands, path.clone(), |commands| {
-            commands.write_message(AppExit::Success);
-        });
+    let (Some(path), Some(elapsed)) = (&options.screenshot, frames.0.checked_sub(WARMUP_FRAMES))
+    else {
+        return;
+    };
+    let (count, spacing) = options.frames.unwrap_or((1, 1));
+    let spacing = spacing.max(1);
+    let index = elapsed / spacing;
+    if elapsed % spacing != 0 || index >= count {
+        return;
     }
+    let path = if count > 1 {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        path.with_file_name(format!("{name}-{index:02}.png"))
+    } else {
+        path.clone()
+    };
+    let last = index + 1 == count;
+    platform::capture_window(&mut commands, path, move |commands| {
+        if last {
+            commands.write_message(AppExit::Success);
+        }
+    });
 }
 
 fn benchmark(

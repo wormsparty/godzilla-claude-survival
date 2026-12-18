@@ -8,6 +8,7 @@ pub mod audio;
 pub mod camera;
 pub mod dev;
 pub mod input;
+pub mod loading;
 pub mod platform;
 pub mod render;
 pub mod ui;
@@ -17,6 +18,7 @@ pub struct GameClientPlugin;
 impl Plugin for GameClientPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
+            loading::LoadingPlugin,
             render::InkRenderPlugin,
             camera::ClientCameraPlugin,
             animation::ClientAnimationPlugin,

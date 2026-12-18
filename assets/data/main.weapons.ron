@@ -1,0 +1,24 @@
+// Armes. Les dispersions sont des demi-angles en degrés.
+(
+    weapons: {
+        Pistol: (
+            damage: 25.0,
+            range: 60.0,
+            magazine: 12,
+            shot_interval: 0.24,
+            reload_seconds: 1.55,
+            spread: (
+                // À l'arrêt et visée posée, puis en marchant.
+                steady: 0.25,
+                moving: 2.6,
+                // Dispersion au moment où l'arme se lève.
+                raising: 4.0,
+                per_shot: 1.3,
+                max: 6.0,
+                // Part de l'écart résorbée chaque seconde (exponentielle).
+                settle_rate: 5.0,
+            ),
+        ),
+    },
+    starting_kit: (weapon: Pistol, reserve: 36),
+)

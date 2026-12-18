@@ -1,0 +1,23 @@
+// Caméra d'épaule. Mètres et degrés ; décalages : droite, hauteur au-dessus des pieds, recul.
+(
+    explore: (offset: (0.78, 1.56, 2.3), fov: 55.0),
+    aim: (offset: (0.50, 1.56, 1.15), fov: 42.0),
+    sprint_fov: 4.0,
+    // Vitesses de rapprochement (exponentielles, par seconde).
+    aim_rate: 13.0,
+    follow_rate: 24.0,
+    recover_rate: 5.0,
+    pitch: (-62.0, 62.0),
+    // Rayon de la sphère qui garde la caméra hors des murs.
+    collision_radius: 0.16,
+    // Marge ajoutée à ce rayon pour le décalage latéral, afin de ne jamais frôler un mur.
+    skin: 0.04,
+    // Vitesse à laquelle la caméra se recentre derrière Inès quand un mur la gêne.
+    side_rate: 14.0,
+    // Vitesse d'approche quand un mur menace, et recul cédé au plus par radian tourné (mètres).
+    approach_rate: 40.0,
+    turn_slope: 3.5,
+    // Inès est masquée sous la première distance, puis réapparaît au-delà de la seconde.
+    hide_distance: (0.42, 0.52),
+    recoil: (kick: 1.5, sideways: 0.45, rate: 30.0, recovery: 9.0),
+)

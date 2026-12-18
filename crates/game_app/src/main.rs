@@ -14,7 +14,11 @@ Options :
   --bench <images>           mesure le temps par image puis quitte
   --phase <omen|arrival|rampage|retreat>
   --blend <0..1>             fige le mélange de palettes
-  --camera-offset <x,y,z>    décale la caméra de la scène";
+  --camera-offset <x,y,z>    décale la caméra de la scène
+  --frames <n,écart>         plusieurs captures, espacées de ce nombre d'images
+  --act <a,b,...>            tient des actions : forward back left right aim fire reload sprint dodge
+  --look <droite,haut>       oriente la caméra d'épaule, en degrés
+  --spawn <x,z>              place le joueur";
 
 struct Arguments {
     seed: u64,
@@ -80,19 +84,35 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
                 });
             }
             "--camera-offset" => {
-                let axes = value
-                    .split(',')
-                    .map(|axis| number(&name, axis))
-                    .collect::<Result<Vec<f32>, _>>()?;
-                let [x, y, z] = axes[..] else {
-                    return Err(format!("{name} attend x,y,z"));
-                };
+                let [x, y, z] = numbers(&name, &value)?;
                 launch.camera_offset = Vec3::new(x, y, z);
+            }
+            "--frames" => {
+                let [count, spacing] = numbers(&name, &value)?;
+                launch.frames = Some((count, spacing));
+            }
+            "--act" => launch.act = value.split(',').map(str::to_owned).collect(),
+            "--look" => {
+                let [right, up] = numbers(&name, &value)?;
+                launch.look = (right, up);
+            }
+            "--spawn" => {
+                let [x, z] = numbers(&name, &value)?;
+                launch.spawn = Vec2::new(x, z);
             }
             _ => return Err(format!("option inconnue : {name}")),
         }
     }
     Ok(Arguments { seed, launch })
+}
+
+fn numbers<T: FromStr, const N: usize>(name: &str, value: &str) -> Result<[T; N], String> {
+    value
+        .split(',')
+        .map(|part| number(name, part))
+        .collect::<Result<Vec<T>, _>>()?
+        .try_into()
+        .map_err(|_| format!("{name} attend {N} nombres séparés par des virgules"))
 }
 
 fn number<T: FromStr>(name: &str, value: &str) -> Result<T, String> {

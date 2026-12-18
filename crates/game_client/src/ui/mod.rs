@@ -1,5 +1,7 @@
 //! Interface : textes localisés et écran titre.
 
+mod hud;
+
 use bevy::{platform::collections::HashMap, prelude::*, reflect::TypePath};
 use game_core::{AppState, data::RonAssetPlugin};
 use serde::Deserialize;
@@ -8,7 +10,7 @@ pub struct ClientUiPlugin;
 
 impl Plugin for ClientUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(RonAssetPlugin::<Locale>::new("locale.ron"))
+        app.add_plugins((RonAssetPlugin::<Locale>::new("locale.ron"), hud::HudPlugin))
             .add_systems(PreStartup, load_locale)
             .add_systems(OnEnter(AppState::MainMenu), show_title)
             .add_systems(Update, start_game.run_if(in_state(AppState::MainMenu)))

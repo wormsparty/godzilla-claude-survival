@@ -75,6 +75,12 @@ impl InkParams {
         self
     }
 
+    /// Pour les maillages déformés par un squelette : les traits suivent la peau.
+    pub fn with_uv_hatching(mut self) -> Self {
+        self.hatch_from_uv = 1.0;
+        self
+    }
+
     pub fn material(self, hatch: &HatchTexture) -> InkMaterial {
         ExtendedMaterial {
             base: StandardMaterial::default(),

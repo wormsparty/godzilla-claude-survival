@@ -1,0 +1,31 @@
+// Déplacement et gabarit d'Inès. Mètres, secondes, degrés.
+(
+    body: (
+        radius: 0.28,
+        height: 1.76,
+        // Hauteur franchie sans sauter.
+        step_height: 0.32,
+        // Point d'où partent les tirs, au-dessus des pieds.
+        eye_height: 1.5,
+    ),
+    movement: (
+        walk_speed: 2.3,
+        sprint_speed: 5.0,
+        aim_speed: 1.25,
+        reload_speed: 1.6,
+        acceleration: 16.0,
+        braking: 22.0,
+        turn_speed: 600.0,
+        aim_turn_speed: 1100.0,
+    ),
+    dodge: (
+        speed: 6.2,
+        // Déplacement rapide, puis rétablissement ralenti.
+        seconds: 0.5,
+        recovery_seconds: 0.25,
+        recovery_speed: 1.6,
+        cooldown_seconds: 0.35,
+    ),
+    // Temps pour lever ou baisser l'arme.
+    raise_seconds: 0.2,
+)

@@ -1,0 +1,19 @@
+// Touches physiques : KeyW est la touche au-dessus de S, quelle que soit la disposition du clavier.
+(
+    move_keys: (up: KeyW, down: KeyS, left: KeyA, right: KeyD),
+    buttons: {
+        Aim: (mouse: [Right], pad: [LeftTrigger2]),
+        Fire: (mouse: [Left], pad: [RightTrigger2]),
+        Reload: (keys: [KeyR], pad: [West]),
+        Sprint: (keys: [ShiftLeft], pad: [LeftThumb]),
+        Dodge: (keys: [Space], pad: [East]),
+    },
+    // Degrés par pixel de souris, puis degrés par seconde au stick.
+    mouse_sensitivity: 0.075,
+    stick_speed: (190.0, 130.0),
+    // Courbe du stick : au-delà de 1, les petits mouvements sont plus précis.
+    stick_curve: 1.8,
+    // Réduction de la sensibilité, arme levée.
+    aim_sensitivity: 0.55,
+    stick_dead_zone: 0.12,
+)

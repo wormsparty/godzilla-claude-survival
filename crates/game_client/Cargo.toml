@@ -12,7 +12,7 @@ workspace = true
 game_core.workspace = true
 bevy = { workspace = true, features = [
     "default_app", "3d_bevy_render", "ui_bevy_render", "scene", "default_font",
-    "bevy_winit", "bevy_gilrs", "multi_threaded", "x11", "wayland", "free_camera",
+    "bevy_winit", "bevy_gilrs", "multi_threaded", "x11", "wayland", "free_camera", "serialize",
 ] }
 leafwing-input-manager.workspace = true
 rand.workspace = true

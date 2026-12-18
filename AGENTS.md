@@ -1,6 +1,6 @@
 # AGENTS.md : jeu de survie / action avec monstre géant
 
-Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. Prochain jalon : M2.** Cocher les jalons au fur et à mesure.
+Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2 réalisé, en attente de validation des sensations par l'utilisateur. Ensuite : M3.** Cocher les jalons au fur et à mesure.
 
 Les noms (héroïne, ville, monstre) et les valeurs chiffrées sont des points de départ. Les valeurs doivent vivre dans des fichiers de données, pas dans le code.
 
@@ -191,13 +191,13 @@ Rendu non photoréaliste de type **affiche sérigraphiée à l'encre**. Ce que l
 
 | Élément | Source | Remarques |
 |---|---|---|
-| Inès | Base humanoïde libre, modifiée | Cheveux longs attachés bas ou lâchés, par mèches géométriques. 6 à 10 os secondaires avec physique simple, sans simulation de brins |
+| Inès | Base humanoïde libre, modifiée (Quaternius, CC0), par `tools/blender/ines.py` | Cheveux longs attachés bas ou lâchés, par mèches géométriques. 6 à 10 os secondaires avec physique simple, sans simulation de brins |
 | Ennemis | Bases libres, modifiées | Squelette partagé avec Inès autant que possible |
-| Animations humanoïdes | Packs libres | Locomotion, visée, rechargement, coups, blessée, esquive, mort |
+| Animations humanoïdes | Packs libres (Quaternius, CC0), reportées par le même script | Locomotion, visée, rechargement, coups, blessée, esquive, mort |
 | Ressac | Script Blender | Voir ci-dessous |
 | Décors | Scripts Blender, kit modulaire | Grille de 2 m, pièces réutilisables |
 | Textures d'encre | Générées par script | Hachures, trame, bruit |
-| Effets sonores | Bibliothèques libres et synthèse | |
+| Effets sonores | Bibliothèques libres et synthèse | Synthèse par `tools/audio/sfx.py`, pistolet enregistré par `tools/audio/gunshot.py` (CC0) et `handling.py` (CC0 et CC-BY) |
 | Musique | Composition originale ou piste à licence compatible | Voir section 6 |
 
 **Anatomie de Ressac :** créature marine bipède et voûtée, bras très longs, crête dorsale en lames de corail, branchies lumineuses sur le cou et les flancs, queue en éventail, tête étroite sans ressemblance avec un T. rex.
@@ -256,7 +256,7 @@ assets/
   data/                    équilibrage, objets, ennemis, rencontres (RON)
   models/ textures/ audio/ shaders/ levels/
   CREDITS.md
-tools/blender/             scripts de génération
+tools/{blender,audio}/     scripts de génération
 ```
 
 `game_core` ne dépend **jamais** de `game_client`. Chaque domaine est un plugin Bevy. Ne pas créer de crate réseau vide : elle viendra avec la coop.
@@ -268,6 +268,18 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 ```
 
 États applicatifs : `Boot`, `MainMenu`, `Loading`, `InGame`, `GameOver`, `Ending`. La phase du monstre est une ressource de simulation distincte, `MonsterPhase`. Rendu et audio la **lisent** pour changer de palette et de musique, et ne la modifient jamais.
+
+### Joueur : décisions prises en M2
+
+- **Faire apparaître un joueur** : poser `PlayerId` et un `Transform`. `game_core` ajoute corps, arme et contrôleur ; `game_client` ajoute le modèle.
+- **Esquive** : vitesse imposée dans `steer`, et non l'action `Dash` de Tnua, pour régler durée et rétablissement dans les données. Tnua ne gère que l'appui au sol.
+- **Demandes ponctuelles** (`fire`, `reload`, `dodge`) : elles restent vraies dans `PlayerIntent` jusqu'au prochain pas de simulation, qui les consomme. Une pression brève n'est donc jamais perdue.
+- **Visée** : les tirs partent de l'œil d'Inès (`BodyTuning::eye`), vers le point montré par le centre de l'écran. Le client calcule la direction, la simulation ajoute la dispersion.
+- **Animation** : squelette coupé à la taille par deux masques, jambes tournées vers le déplacement et buste vers l'arme. Le pack n'a pas de pas de côté : ils sont obtenus par cette torsion. Elle ne sert qu'en visant, sinon le corps entier se tourne. `ines.py` exporte des clés linéaires et lisse les jambes des cycles de marche et de course, dont le genou sautait d'une clé à l'autre.
+- **Caméra près des murs** : les sphères de collision rétrécissent à chaque étape (cou, épaule, recul), sinon la suivante part au contact du mur et la caméra tremble. Elle sonde aussi quelques degrés de chaque côté pour se rapprocher à l'avance. Le test `turning_in_a_corridor_is_steady` le garantit.
+- **Prise du pistolet** : `ines.py` replace les bras des poses de visée (`RAISE`, `SUPPORT`, `GRIP`), crosse dans la paume et main gauche refermée.
+- **Tirs** : aucun écho artificiel dans les fichiers sonores, il sonnait comme un tir dans un tuyau. Deux séries issues de vrais lieux, intérieur et plein air, choisies par la ressource `Acoustics` : chaque niveau doit la fixer.
+- **Réglages** : `main.player.ron`, `main.weapons.ron`, `main.camera.ron`, `default.bindings.ron` et `ines.character.ron`. `loading.rs` les publie comme ressources à la sortie du chargement.
 
 ### Règles pour la coop future
 
@@ -311,6 +323,9 @@ Dépôt git, workspace, plugins vides, états, commandes de vérification, profi
 ### [ ] M2 : Inès et les sensations
 Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, clavier et manette, via `PlayerIntent`. Premier modèle humanoïde et mélange d'animations.
 **Critères :** viser et tirer est agréable dans une salle de test, la caméra ne traverse pas les murs.
+**Vérifié le 2026-12-18 :** déplacement, esquive, tir et rechargement testés sans fenêtre (dont à deux joueurs), caméra balayée sur 6 000 images autour d'un pilier sans entrer dans un mur, captures en jeu. Salle de test, 1080p, RTX 4060 Ti, build de dev : 4,8 ms par image en moyenne, 5,8 ms au 99e centile.
+**Reste à valider :** l'agrément de la visée et du tir, clavier et manette en main, et le rendu des sons à l'oreille. Cocher M2 ensuite.
+**Reporté à M6 :** cheveux plus longs avec os secondaires, la coupe actuelle s'arrête au-dessus des épaules et elle est rigide.
 
 ### [ ] M3 : Survie
 Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigation, perception, salle sûre, sauvegarde, HUD.
@@ -355,7 +370,8 @@ cargo wasm                       vérifie game_core et game_client en WASM
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>`, `--seed <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--blend <0..1>`, `--camera-offset <x,y,z>`.
+- Options de lancement en dev : `--scene <nom>`, `--seed <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`.
+- Vérifier une sensation sans clavier : `cargo dev -- --scene test --act aim,fire --frames 6,1 --screenshot <fichier>`. Le pilote automatique passe par les vraies entrées et ne capture pas la souris.
 - Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
 - Raccourcis de debug visés : téléportation, invincibilité, munitions, forcer une phase du monstre, changer de palette, afficher navigation et collisions.
 - Pour un changement visuel, produire une capture et la **regarder**.

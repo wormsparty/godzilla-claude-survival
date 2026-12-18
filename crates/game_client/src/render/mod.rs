@@ -7,8 +7,9 @@
 
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
-use game_core::{AppState, data::RonAssetPlugin};
+use game_core::data::RonAssetPlugin;
 
+pub mod effects;
 pub mod hatching;
 pub mod ink_material;
 pub mod palette;
@@ -29,13 +30,8 @@ impl Plugin for InkRenderPlugin {
             ink_material::InkMaterialPlugin,
             palette::PalettePlugin,
             post::InkPostPlugin,
-        ))
-        .add_loading_state(
-            LoadingState::new(AppState::Loading)
-                .continue_to_state(AppState::InGame)
-                .on_failure_continue_to_state(AppState::MainMenu)
-                .load_collection::<StyleAssets>(),
-        );
+            effects::EffectsPlugin,
+        ));
     }
 }
 

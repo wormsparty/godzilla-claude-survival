@@ -1,0 +1,21 @@
+// Apparence et animation d'Inès.
+(
+    // Clarté propre de chaque matériau du modèle, voir InkParams::brightness.
+    surfaces: {
+        "coat": 0.95, "trousers": 0.62, "boots": 0.3, "gloves": 0.32,
+        "skin": 1.9, "hair": 0.26, "eyes": 2.2,
+        "gun_slide": 0.55, "gun_frame": 0.25,
+    },
+    // Distance parcourue par cycle complet (deux pas) de chaque animation.
+    strides: (walk: 1.27, jog: 4.1, sprint: 4.6),
+    // Cycles par seconde selon la vitesse : à l'arrêt, puis par m/s.
+    cadence: (base: 0.62, per_speed: 0.16),
+    // Instants des appuis dans le cycle.
+    footfalls: (0.1, 0.6),
+    // Au-delà de cet angle, les jambes marchent à reculons plutôt que de se tordre.
+    leg_twist: 58.0,
+    blend_rate: 12.0,
+    // Part de l'animation d'esquive jouée pendant l'esquive.
+    dodge_span: (0.04, 0.82),
+    recoil: (angle: 4.0, recovery: 14.0),
+)

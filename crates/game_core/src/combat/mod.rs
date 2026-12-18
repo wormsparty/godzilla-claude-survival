@@ -1,9 +1,350 @@
 //! Armes, dégâts, munitions.
 
-use bevy::prelude::*;
+use std::f32::consts::TAU;
+
+use avian3d::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    NetId,
+    data::RonAssetPlugin,
+    level::GameLayer,
+    player::{Dodge, Momentum, PlayerId, PlayerIntent, PlayerSystems, PlayerTuning},
+    rng::GameRng,
+};
 
 pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        app.add_plugins(RonAssetPlugin::<WeaponCatalog>::new("weapons.ron"))
+            .add_message::<ShotFired>()
+            .add_message::<DryFired>()
+            .add_message::<ReloadStarted>()
+            .add_message::<DamageDealt>()
+            .add_message::<Died>()
+            .add_systems(
+                FixedUpdate,
+                (aim, reload, fire)
+                    .chain()
+                    .run_if(resource_exists::<WeaponCatalog>)
+                    .in_set(PlayerSystems::Act),
+            )
+            .add_systems(FixedUpdate, apply_damage.after(PlayerSystems::Act));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WeaponKind {
+    Pistol,
+}
+
+/// Réglages chargés depuis `assets/data/main.weapons.ron`.
+#[derive(Asset, TypePath, Resource, Clone, Debug, Deserialize)]
+pub struct WeaponCatalog {
+    pub weapons: HashMap<WeaponKind, WeaponSpec>,
+    pub starting_kit: StartingKit,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StartingKit {
+    pub weapon: WeaponKind,
+    pub reserve: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct WeaponSpec {
+    pub damage: f32,
+    pub range: f32,
+    pub magazine: u32,
+    pub shot_interval: f32,
+    pub reload_seconds: f32,
+    pub spread: SpreadSpec,
+}
+
+/// Demi-angles en degrés.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SpreadSpec {
+    pub steady: f32,
+    pub moving: f32,
+    pub raising: f32,
+    pub per_shot: f32,
+    pub max: f32,
+    pub settle_rate: f32,
+}
+
+/// Arme en main.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Weapon {
+    pub kind: WeaponKind,
+    /// Balles dans le chargeur.
+    pub loaded: u32,
+    /// Temps écoulé du rechargement en cours.
+    pub reloading: Option<f32>,
+    cooldown: f32,
+}
+
+impl Weapon {
+    pub fn loaded(kind: WeaponKind, spec: &WeaponSpec) -> Self {
+        Self {
+            kind,
+            loaded: spec.magazine,
+            reloading: None,
+            cooldown: 0.0,
+        }
+    }
+
+    pub fn is_reloading(&self) -> bool {
+        self.reloading.is_some()
+    }
+
+    /// Interrompre un rechargement ne coûte aucune balle.
+    pub fn cancel_reload(&mut self) {
+        self.reloading = None;
+    }
+}
+
+/// Réserve de balles, distincte du chargeur. L'inventaire de M3 la remplacera.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Arsenal {
+    pub reserve: u32,
+}
+
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Aim {
+    /// 0 = arme basse, 1 = arme levée. On ne tire qu'à 1.
+    pub raised: f32,
+    /// Demi-angle de dispersion actuel, en degrés.
+    pub spread: f32,
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Health {
+    pub current: f32,
+    pub max: f32,
+}
+
+impl Health {
+    pub fn full(max: f32) -> Self {
+        Self { current: max, max }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Impact {
+    pub point: Vec3,
+    pub normal: Vec3,
+    /// Absent pour le décor.
+    pub target: Option<NetId>,
+}
+
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct ShotFired {
+    pub player: PlayerId,
+    pub weapon: WeaponKind,
+    pub origin: Vec3,
+    pub direction: Vec3,
+    /// Fin de la trajectoire, touchée ou non.
+    pub end: Vec3,
+    pub impact: Option<Impact>,
+}
+
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DryFired {
+    pub player: PlayerId,
+}
+
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct ReloadStarted {
+    pub player: PlayerId,
+    pub weapon: WeaponKind,
+}
+
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DamageDealt {
+    pub target: NetId,
+    pub amount: f32,
+    pub by: PlayerId,
+}
+
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Died {
+    pub target: NetId,
+}
+
+fn aim(
+    time: Res<Time>,
+    tuning: Res<PlayerTuning>,
+    catalog: Res<WeaponCatalog>,
+    mut players: Query<(&PlayerIntent, &Dodge, &Momentum, &Weapon, &mut Aim)>,
+) {
+    for (intent, dodge, momentum, weapon, mut aim) in &mut players {
+        let Some(spec) = catalog.weapons.get(&weapon.kind) else {
+            continue;
+        };
+        let raising = intent.aiming && !dodge.is_active();
+        let step = time.delta_secs() / tuning.raise_seconds;
+        if !raising {
+            aim.raised = (aim.raised - step).max(0.0);
+            aim.spread = spec.spread.raising;
+            continue;
+        }
+        aim.raised = (aim.raised + step).min(1.0);
+        let motion = (momentum.0.length() / tuning.movement.aim_speed).min(1.0);
+        let rest = spec.spread.steady.lerp(spec.spread.moving, motion);
+        aim.spread
+            .smooth_nudge(&rest, spec.spread.settle_rate, time.delta_secs());
+    }
+}
+
+fn reload(
+    time: Res<Time>,
+    catalog: Res<WeaponCatalog>,
+    mut players: Query<(&PlayerId, &PlayerIntent, &Dodge, &mut Weapon, &mut Arsenal)>,
+    mut started: MessageWriter<ReloadStarted>,
+) {
+    for (id, intent, dodge, mut weapon, mut arsenal) in &mut players {
+        let Some(spec) = catalog.weapons.get(&weapon.kind) else {
+            continue;
+        };
+        if let Some(elapsed) = weapon.reloading {
+            let elapsed = elapsed + time.delta_secs();
+            if elapsed < spec.reload_seconds {
+                weapon.reloading = Some(elapsed);
+            } else {
+                let moved = (spec.magazine - weapon.loaded).min(arsenal.reserve);
+                weapon.loaded += moved;
+                arsenal.reserve -= moved;
+                weapon.reloading = None;
+            }
+        } else if intent.reload
+            && !dodge.is_active()
+            && weapon.loaded < spec.magazine
+            && arsenal.reserve > 0
+        {
+            weapon.reloading = Some(0.0);
+            started.write(ReloadStarted {
+                player: *id,
+                weapon: weapon.kind,
+            });
+        }
+    }
+}
+
+fn fire(
+    time: Res<Time>,
+    tuning: Res<PlayerTuning>,
+    catalog: Res<WeaponCatalog>,
+    space: SpatialQuery,
+    targets: Query<&NetId>,
+    mut rng: ResMut<GameRng>,
+    mut players: Query<(
+        Entity,
+        &PlayerId,
+        &PlayerIntent,
+        &Position,
+        &mut Weapon,
+        &mut Aim,
+    )>,
+    mut shots: MessageWriter<ShotFired>,
+    mut dry: MessageWriter<DryFired>,
+    mut damage: MessageWriter<DamageDealt>,
+) {
+    // L'ordre des tirages au sort ne doit pas dépendre de l'ordre interne des entités.
+    let mut ordered: Vec<_> = players.iter_mut().collect();
+    ordered.sort_by_key(|player| *player.1);
+    for (entity, id, intent, position, mut weapon, mut aim) in ordered {
+        weapon.cooldown = (weapon.cooldown - time.delta_secs()).max(0.0);
+        let Some(spec) = catalog.weapons.get(&weapon.kind) else {
+            continue;
+        };
+        let ready = aim.raised >= 1.0 && weapon.cooldown <= 0.0 && !weapon.is_reloading();
+        if !intent.fire || !ready {
+            continue;
+        }
+        weapon.cooldown = spec.shot_interval;
+        if weapon.loaded == 0 {
+            dry.write(DryFired { player: *id });
+            continue;
+        }
+        let Ok(forward) = Dir3::new(intent.aim_direction) else {
+            continue;
+        };
+        weapon.loaded -= 1;
+        let direction = scatter(forward, aim.spread, &mut *rng);
+        aim.spread = (aim.spread + spec.spread.per_shot).min(spec.spread.max);
+
+        let origin = tuning.body.eye(position.0);
+        let filter = SpatialQueryFilter::from_mask([GameLayer::World, GameLayer::Hostile])
+            .with_excluded_entities([entity]);
+        let hit = space.cast_ray(origin, direction, spec.range, true, &filter);
+        let distance = hit.as_ref().map_or(spec.range, |hit| hit.distance);
+        let end = origin + direction * distance;
+        let target = hit
+            .as_ref()
+            .and_then(|hit| targets.get(hit.entity).ok().copied());
+        if let Some(target) = target {
+            damage.write(DamageDealt {
+                target,
+                amount: spec.damage,
+                by: *id,
+            });
+        }
+        shots.write(ShotFired {
+            player: *id,
+            weapon: weapon.kind,
+            origin,
+            direction: *direction,
+            end,
+            impact: hit.map(|hit| Impact {
+                point: end,
+                normal: hit.normal,
+                target,
+            }),
+        });
+    }
+}
+
+/// Direction au hasard dans un cône, uniforme sur son disque.
+fn scatter(forward: Dir3, half_angle_degrees: f32, rng: &mut impl Rng) -> Dir3 {
+    let radius = half_angle_degrees.to_radians().tan() * rng.random::<f32>().sqrt();
+    let (sin, cos) = (rng.random::<f32>() * TAU).sin_cos();
+    let (right, up) = forward.any_orthonormal_pair();
+    Dir3::new(*forward + (right * cos + up * sin) * radius).unwrap_or(forward)
+}
+
+fn apply_damage(
+    mut damage: MessageReader<DamageDealt>,
+    mut bodies: Query<(&NetId, &mut Health)>,
+    mut died: MessageWriter<Died>,
+) {
+    for hit in damage.read() {
+        for (id, mut health) in &mut bodies {
+            if *id != hit.target || health.current <= 0.0 {
+                continue;
+            }
+            health.current = (health.current - hit.amount).max(0.0);
+            if health.current == 0.0 {
+                died.write(Died { target: *id });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scatter_stays_inside_its_cone() {
+        let mut rng = GameRng::from_seed(1);
+        let forward = Dir3::new(Vec3::new(0.3, -0.2, -1.0)).unwrap();
+        let widest = (0..2000)
+            .map(|_| scatter(forward, 4.0, &mut rng).angle_between(*forward))
+            .fold(0.0, f32::max)
+            .to_degrees();
+        assert!((3.8..=4.001).contains(&widest), "écart maximal : {widest}");
+    }
 }

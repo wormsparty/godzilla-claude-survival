@@ -3,11 +3,12 @@
 use bevy::{
     camera_controller::free_camera::FreeCamera, light::CascadeShadowConfigBuilder, prelude::*,
 };
-use game_core::{AppState, avian3d::prelude::*};
+use game_core::AppState;
 use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
-use super::{LaunchOptions, giant};
+use super::{LaunchOptions, giant, range};
+use crate::camera::ShoulderCamera;
 use crate::render::{
     InkCamera, InkMaterial, InkParams, InkStyle, PaletteBlend, StyleAssets,
     ink_material::HatchTexture,
@@ -21,7 +22,10 @@ impl Plugin for ScenesPlugin {
             OnEnter(AppState::InGame),
             spawn_scene.before(super::apply_launch_options),
         )
-        .add_systems(Update, giant::breathe.run_if(in_state(AppState::InGame)));
+        .add_systems(
+            Update,
+            (giant::breathe, range::animate_targets).run_if(in_state(AppState::InGame)),
+        );
     }
 }
 
@@ -63,21 +67,24 @@ fn spawn_scene(
         hatch: &hatch,
     };
     let moon = style.moon.direction();
-    let view = match options.scene.as_deref().unwrap_or("style") {
+    let view = match options.scene.as_deref().unwrap_or("test") {
         "test" => {
-            test_room(&mut stage);
-            Transform::from_xyz(4.0, 3.0, 7.0).looking_at(Vec3::Y, Vec3::Y)
+            range::spawn(&mut stage, options.spawn);
+            None
         }
         "style" => {
             street(&mut stage);
             let giant = Vec3::new(7.0, 0.0, -112.0);
             giant::spawn(&mut stage, giant);
             blend.origin = giant + Vec3::Y * 40.0;
-            Transform::from_xyz(-1.6, 1.75, 9.0).looking_at(Vec3::new(1.5, 12.0, -40.0), Vec3::Y)
+            Some(
+                Transform::from_xyz(-1.6, 1.75, 9.0)
+                    .looking_at(Vec3::new(1.5, 12.0, -40.0), Vec3::Y),
+            )
         }
         unknown => {
             error!("scène inconnue : {unknown} (choix : test, style)");
-            Transform::from_xyz(0.0, 2.0, 5.0)
+            Some(Transform::from_xyz(0.0, 2.0, 5.0))
         }
     };
 
@@ -104,40 +111,43 @@ fn spawn_scene(
         },
         Transform::default().looking_to(Vec3::new(0.8, -0.5, -0.45), Vec3::Y),
     ));
-    let mut view = view;
-    view.translation += options.camera_offset;
-    commands.spawn((
-        InkCamera,
-        FreeCamera::default(),
-        Projection::Perspective(PerspectiveProjection {
-            fov: 52f32.to_radians(),
-            far: 2000.0,
-            ..default()
-        }),
-        view,
-    ));
-}
-
-/// Scène de M0 : sol, lumière, capsule soumise à la physique.
-fn test_room(stage: &mut Stage) {
-    let (floor, body) = (stage.ink(1.0, 0.0), stage.ink(1.4, 0.0));
-    let floor_mesh = stage.meshes.add(Cuboid::new(30.0, 1.0, 30.0));
-    let capsule = stage.meshes.add(Capsule3d::new(0.35, 1.0));
-    stage.commands.spawn((
-        Mesh3d(floor_mesh),
-        floor,
-        RigidBody::Static,
-        Collider::cuboid(30.0, 1.0, 30.0),
-        Transform::from_xyz(0.0, -0.5, 0.0),
-    ));
-    stage.commands.spawn((
-        Mesh3d(capsule),
-        body,
-        RigidBody::Dynamic,
-        LockedAxes::ROTATION_LOCKED,
-        Collider::capsule(0.35, 1.0),
-        Transform::from_xyz(0.0, 4.0, 0.0),
-    ));
+    let projection = Projection::Perspective(PerspectiveProjection {
+        fov: 52f32.to_radians(),
+        // L'épaule d'Inès passe très près de la caméra.
+        near: 0.05,
+        far: 2000.0,
+        ..default()
+    });
+    match view {
+        Some(mut view) => {
+            view.translation += options.camera_offset;
+            commands.spawn((InkCamera, FreeCamera::default(), projection, view));
+        }
+        None if options.camera_offset != Vec3::ZERO => {
+            // Vue extérieure, pour inspecter le personnage et ses animations.
+            let chest = Vec3::new(options.spawn.x, 1.1, options.spawn.y);
+            let view = Transform::from_translation(chest + options.camera_offset)
+                .looking_at(chest, Vec3::Y);
+            commands.spawn((InkCamera, projection, view));
+            let mut unseen = ShoulderCamera::new(range::PLAYER, 0.0);
+            unseen.yaw = -options.look.0.to_radians();
+            unseen.pitch = options.look.1.to_radians();
+            commands.spawn((
+                unseen,
+                Camera {
+                    is_active: false,
+                    ..default()
+                },
+            ));
+        }
+        None => {
+            let mut camera = ShoulderCamera::new(range::PLAYER, 0.0);
+            let (right, up) = options.look;
+            camera.yaw = -right.to_radians();
+            camera.pitch = up.to_radians();
+            commands.spawn((camera, projection));
+        }
+    }
 }
 
 /// Scène de M1 : une rue évacuée face à la mer.
