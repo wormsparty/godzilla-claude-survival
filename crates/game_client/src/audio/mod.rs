@@ -7,8 +7,8 @@ use game_core::{
     AppState, NetId,
     avian3d::prelude::*,
     combat::{
-        DamageDealt, Died, DryFired, KnifeBroke, PlayerHurt, ReloadStarted, ShotFired, Slashed,
-        WeaponKind,
+        DamageDealt, Died, DryFired, Impact, KnifeBroke, PlayerHurt, ReloadStarted, ShotFired,
+        Slashed, WeaponKind,
     },
     enemies::{
         Brain, DoorStruck, Enemy, EnemyAlerted, EnemyAttacked, EnemyKind, EnemyRose, EnemyState,
@@ -16,6 +16,7 @@ use game_core::{
     interaction::{Interacted, Outcome},
     inventory::ItemUsed,
     level::GameLayer,
+    monster::is_giant,
     player::{Lamp, PlayerDodged, PlayerId},
     save::{SaveDone, SaveOutcome},
 };
@@ -25,8 +26,10 @@ use crate::{
     ui::MenuSound,
 };
 
+mod giant;
 mod music;
 
+pub use giant::GiantSounds;
 pub use music::{MusicAssets, MusicTuning};
 
 pub struct ClientAudioPlugin;
@@ -34,22 +37,26 @@ pub struct ClientAudioPlugin;
 impl Plugin for ClientAudioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Acoustics>();
-        app.add_plugins((bevy_kira_audio::AudioPlugin, music::MusicPlugin))
-            .add_systems(
-                Update,
-                (
-                    combat_sounds,
-                    movement_sounds,
-                    creature_voices,
-                    creature_events,
-                    object_sounds,
-                    body_sounds,
-                )
-                    .run_if(in_state(AppState::InGame)),
+        app.add_plugins((
+            bevy_kira_audio::AudioPlugin,
+            music::MusicPlugin,
+            giant::GiantAudioPlugin,
+        ))
+        .add_systems(
+            Update,
+            (
+                combat_sounds,
+                movement_sounds,
+                creature_voices,
+                creature_events,
+                object_sounds,
+                body_sounds,
             )
-            .add_systems(Update, menu_sounds.run_if(resource_exists::<SoundAssets>))
-            .add_systems(OnEnter(AppState::InGame), start_ambience)
-            .add_systems(OnExit(AppState::InGame), stop_ambience);
+                .run_if(in_state(AppState::InGame)),
+        )
+        .add_systems(Update, menu_sounds.run_if(resource_exists::<SoundAssets>))
+        .add_systems(OnEnter(AppState::InGame), start_ambience)
+        .add_systems(OnExit(AppState::InGame), stop_ambience);
     }
 }
 
@@ -179,14 +186,32 @@ struct Speaker<'w, 's> {
 
 impl Speaker<'_, '_> {
     fn play(&mut self, sound: &Handle<AudioSource>, at: Vec3, decibels: f32) {
+        self.emit(sound, at, decibels, 3.0, true);
+    }
+
+    /// Son assez puissant pour que les murs n'y changent rien. `reach` : distance où il garde
+    /// tout son volume.
+    fn play_far(&mut self, sound: &Handle<AudioSource>, at: Vec3, decibels: f32, reach: f32) {
+        self.emit(sound, at, decibels, reach, false);
+    }
+
+    fn emit(
+        &mut self,
+        sound: &Handle<AudioSource>,
+        at: Vec3,
+        decibels: f32,
+        reach: f32,
+        muffled: bool,
+    ) {
         let Some(listener) = self.listener.iter().next() else {
             return;
         };
         let path = at - listener.translation();
         let distance = path.length();
-        let falloff = -20.0 * (distance / 3.0).max(1.0).log10();
+        let falloff = -20.0 * (distance / reach).max(1.0).log10();
         // Un mur entre la source et l'oreille étouffe le son sans le cacher.
-        let blocked = distance > 2.0
+        let blocked = muffled
+            && distance > 2.0
             && Dir3::new(-path).is_ok_and(|direction| {
                 self.space
                     .cast_ray(
@@ -243,7 +268,9 @@ fn combat_sounds(
         let loudest = impacts()
             .find(|impact| impact.target.is_some())
             .or_else(|| impacts().next());
-        if let Some(impact) = loudest {
+        // Ressac répond avec ses propres sons, voir `giant`.
+        let giant = |impact: &Impact| impact.target.is_some_and(is_giant);
+        if let Some(impact) = loudest.filter(|impact| !giant(impact)) {
             let sound = if impact.target.is_some() {
                 &sounds.hit
             } else {

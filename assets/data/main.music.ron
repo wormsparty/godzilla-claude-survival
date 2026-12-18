@@ -25,6 +25,15 @@
         mix: (drums: 0.0, bass: 0.0, arp: 0.0, lead: 0.0, tension: -8.0),
         ambience: -24.0, fade: 0.2, on_bar: true,
     ),
+    // Pendant le saccage : le souffle arrive, puis ses branchies sont ouvertes.
+    shelter: (
+        mix: (drums: -60.0, bass: -3.0, arp: -60.0, lead: -60.0, tension: 0.0),
+        ambience: -24.0, fade: 0.5, on_bar: false,
+    ),
+    opening: (
+        mix: (drums: 0.0, bass: 1.0, arp: 1.0, lead: 1.5, tension: -60.0),
+        ambience: -24.0, fade: 0.15, on_bar: false,
+    ),
     retreat: (
         mix: (drums: -60.0, bass: -5.0, arp: -60.0, lead: -60.0, tension: -2.0),
         ambience: -14.0, fade: 2.5, on_bar: true,

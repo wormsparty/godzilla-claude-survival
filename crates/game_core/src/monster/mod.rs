@@ -2,18 +2,33 @@
 
 use bevy::prelude::*;
 
-use crate::AppState;
+use crate::{AppState, data::RonAssetPlugin};
 use serde::{Deserialize, Serialize};
+
+pub mod encounter;
+pub mod stance;
+pub mod wounds;
+
+pub use encounter::{
+    Attack, AttackKind, Encounter, EncounterSpec, Exploded, GiantPart, GiantStep, GiantStruck,
+    MonsterTuning, Mood, Ressac, StrikeLanded, is_giant,
+};
+pub use stance::Stance;
+pub use wounds::{Scar, Wounds};
 
 pub struct MonsterPlugin;
 
 impl Plugin for MonsterPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MonsterPhase>()
-            .add_message::<RequestMonsterPhase>()
-            .add_message::<MonsterPhaseChanged>()
-            .add_systems(OnEnter(AppState::Loading), fall_asleep)
-            .add_systems(FixedUpdate, apply_phase_requests);
+        app.add_plugins((
+            RonAssetPlugin::<MonsterTuning>::new("monster.ron"),
+            encounter::EncounterPlugin,
+        ))
+        .init_resource::<MonsterPhase>()
+        .add_message::<RequestMonsterPhase>()
+        .add_message::<MonsterPhaseChanged>()
+        .add_systems(OnEnter(AppState::Loading), fall_asleep)
+        .add_systems(FixedUpdate, apply_phase_requests);
     }
 }
 
@@ -68,7 +83,7 @@ fn fall_asleep(mut phase: ResMut<MonsterPhase>) {
     phase.set_if_neq(MonsterPhase::Dormant);
 }
 
-fn apply_phase_requests(
+pub(crate) fn apply_phase_requests(
     mut requests: MessageReader<RequestMonsterPhase>,
     mut phase: ResMut<MonsterPhase>,
     mut changes: MessageWriter<MonsterPhaseChanged>,

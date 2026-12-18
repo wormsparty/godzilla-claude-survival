@@ -3,13 +3,19 @@
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
 use game_core::{
-    AppState, combat::WeaponCatalog, enemies::EnemyCatalog, inventory::ItemCatalog,
-    level::LevelData, player::PlayerTuning,
+    AppState,
+    combat::WeaponCatalog,
+    enemies::EnemyCatalog,
+    inventory::ItemCatalog,
+    level::LevelData,
+    monster::MonsterTuning,
+    player::PlayerTuning,
+    save::{Passage, PendingRestore},
 };
 
 use crate::{
     animation::CharacterAssets,
-    audio::{MusicAssets, MusicTuning, SoundAssets},
+    audio::{GiantSounds, MusicAssets, MusicTuning, SoundAssets},
     camera::CameraTuning,
     dev::LaunchOptions,
     input::Bindings,
@@ -28,6 +34,7 @@ impl Plugin for LoadingPlugin {
                 .load_collection::<CharacterAssets>()
                 .load_collection::<SoundAssets>()
                 .load_collection::<MusicAssets>()
+                .load_collection::<GiantSounds>()
                 .load_collection::<TuningAssets>(),
         )
         .add_systems(
@@ -37,7 +44,8 @@ impl Plugin for LoadingPlugin {
                 publish::<WeaponCatalog>,
                 publish::<ItemCatalog>,
                 publish::<EnemyCatalog>,
-                publish::<LevelData>.run_if(plays_a_level),
+                publish::<MonsterTuning>,
+                publish_level.run_if(plays_a_level),
                 publish::<CameraTuning>,
                 publish::<Bindings>,
                 publish::<MusicTuning>,
@@ -56,8 +64,12 @@ struct TuningAssets {
     items: Handle<ItemCatalog>,
     #[asset(path = "data/main.enemies.ron")]
     enemies: Handle<EnemyCatalog>,
+    #[asset(path = "data/main.monster.ron")]
+    monster: Handle<MonsterTuning>,
     #[asset(path = "levels/hospital.level.ron")]
-    level: Handle<LevelData>,
+    hospital: Handle<LevelData>,
+    #[asset(path = "levels/street.level.ron")]
+    street: Handle<LevelData>,
     #[asset(path = "data/main.camera.ron")]
     camera: Handle<CameraTuning>,
     #[asset(path = "data/default.bindings.ron")]
@@ -68,7 +80,34 @@ struct TuningAssets {
 
 /// Les scènes de test construisent leur propre décor.
 fn plays_a_level(options: Res<LaunchOptions>) -> bool {
-    matches!(options.scene.as_deref(), None | Some("hospital"))
+    matches!(options.scene.as_deref(), None | Some("hospital" | "street"))
+}
+
+/// Niveau où l'on arrive, celui de la partie reprise, ou celui demandé au lancement.
+fn publish_level(
+    mut commands: Commands,
+    handles: Option<Res<TuningAssets>>,
+    levels: Res<Assets<LevelData>>,
+    options: Res<LaunchOptions>,
+    passage: Option<Res<Passage>>,
+    restore: Option<Res<PendingRestore>>,
+) {
+    let Some(handles) = handles else {
+        return;
+    };
+    let wanted = passage
+        .map(|passage| passage.level.clone())
+        .or_else(|| restore.map(|restore| restore.0.level.clone()))
+        .or_else(|| options.scene.clone())
+        .unwrap_or_else(|| "hospital".to_owned());
+    let found = [&handles.hospital, &handles.street]
+        .into_iter()
+        .filter_map(|handle| levels.get(handle))
+        .find(|level| level.name == wanted);
+    match found {
+        Some(level) => commands.insert_resource(level.clone()),
+        None => error!("niveau inconnu : {wanted}"),
+    }
 }
 
 trait Tuning: Asset + Resource + Clone {
@@ -90,7 +129,7 @@ tuning!(
     WeaponCatalog => weapons,
     ItemCatalog => items,
     EnemyCatalog => enemies,
-    LevelData => level,
+    MonsterTuning => monster,
     CameraTuning => camera,
     Bindings => bindings,
     MusicTuning => music,

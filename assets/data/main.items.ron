@@ -20,6 +20,7 @@
         Satchel: (stack: 1),
         PharmacyKey: (stack: 1),
         StairsBadge: (stack: 1),
+        StationKey: (stack: 1),
     },
     // `stack` absent : conteneur vide.
     loot: {

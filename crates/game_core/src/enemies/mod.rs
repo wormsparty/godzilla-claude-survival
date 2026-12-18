@@ -12,6 +12,7 @@ use crate::{
     data::RonAssetPlugin,
     interaction::{Interacted, Outcome},
     level::{Door, EnemySpot, GameLayer, LevelData, Reinforcements, enemy_id, safe_door},
+    monster::{MonsterPhase, MonsterPhaseChanged},
     navigation::{self, Navigation},
     player::{Dodge, Facing, Lamp, Momentum, PlayerId, PlayerSystems, PlayerTuning, Vitals},
     rng::GameRng,
@@ -30,7 +31,9 @@ impl Plugin for EnemiesPlugin {
             .add_message::<DoorStruck>()
             .add_systems(
                 FixedUpdate,
-                (equip, take_hits, perceive, decide, advance, reinforce)
+                (
+                    equip, take_hits, scatter, perceive, decide, advance, reinforce,
+                )
                     .chain()
                     .after(PlayerSystems::Act)
                     .before(PlayerSystems::Move)
@@ -73,6 +76,8 @@ pub struct EnemySpec {
     pub height: f32,
     pub wander_speed: f32,
     pub chase_speed: f32,
+    /// Vitesse quand le monstre approche.
+    pub flee_speed: f32,
     /// Vitesse une fois les jambes brisées.
     pub crippled_speed: f32,
     pub turn_speed: f32,
@@ -160,6 +165,10 @@ pub enum EnemyState {
     },
     Stunned {
         left: f32,
+    },
+    /// Le monstre arrive : il court se terrer, sans plus penser à personne.
+    Flee {
+        to: Vec2,
     },
     /// À terre. `rises` a été tiré au sort à la chute.
     Down {
@@ -401,13 +410,54 @@ fn take_hits(
                 left: spec.stagger.seconds,
             };
             stunned.write(EnemyStunned { enemy: *id });
-        } else if !matches!(brain.state, EnemyState::Attack { .. })
-            && let Some((_, shooter)) = shooter
+        } else if !matches!(
+            brain.state,
+            EnemyState::Attack { .. } | EnemyState::Flee { .. }
+        ) && let Some((_, shooter)) = shooter
         {
             brain.state = EnemyState::Chase {
                 to: shooter.0,
                 lost: 0.0,
             };
+        }
+    }
+}
+
+/// Dès le présage, les ennemis ordinaires fuient vers un trou loin des joueurs.
+fn scatter(
+    level: Res<LevelData>,
+    navigation: Res<Navigation>,
+    players: Query<&Position, (With<PlayerId>, Without<Enemy>)>,
+    mut changes: MessageReader<MonsterPhaseChanged>,
+    mut enemies: Query<(&Position, &mut Brain), With<Enemy>>,
+) {
+    let warned = changes
+        .read()
+        .any(|change| !matches!(change.to, MonsterPhase::Dormant | MonsterPhase::Retreat));
+    if !warned {
+        return;
+    }
+    for (position, mut brain) in &mut enemies {
+        if !Enemy::is_alive(&brain.state) || matches!(brain.state, EnemyState::Flee { .. }) {
+            continue;
+        }
+        let here = position.0.xz();
+        // Un trou voisin, sauf s'il faut passer tout près d'un joueur.
+        let cost = |burrow: &Vec2| {
+            let nearest = players
+                .iter()
+                .map(|player| player.0.xz().distance(*burrow))
+                .fold(f32::MAX, f32::min);
+            here.distance(*burrow) + if nearest < 8.0 { 30.0 } else { 0.0 }
+        };
+        let burrow = level
+            .burrows
+            .iter()
+            .filter(|burrow| navigation::path(&navigation.pusher, here, **burrow).is_some())
+            .min_by(|a, b| cost(a).total_cmp(&cost(b)));
+        if let Some(to) = burrow {
+            brain.state = EnemyState::Flee { to: *to };
+            brain.target = None;
         }
     }
 }
@@ -615,6 +665,11 @@ fn decide(
         let chest = position.0 + Vec3::Y * 0.5;
         match &mut brain.state {
             EnemyState::Idle | EnemyState::Dead => {}
+            EnemyState::Flee { to } => {
+                if position.0.xz().distance(*to) < 0.5 {
+                    commands.entity(entity).despawn();
+                }
+            }
             EnemyState::Investigate { to, left } => {
                 if position.0.xz().distance(to.xz()) < 1.0 {
                     *left -= dt;
@@ -770,6 +825,7 @@ fn advance(
         let (goal, speed) = match brain.state {
             EnemyState::Investigate { to, .. } => (Some(to.xz()), spec.wander_speed),
             EnemyState::Chase { to, .. } => (Some(to.xz()), spec.chase_speed),
+            EnemyState::Flee { to } => (Some(to), spec.flee_speed),
             _ => (None, 0.0),
         };
         let speed = if body.crippled {

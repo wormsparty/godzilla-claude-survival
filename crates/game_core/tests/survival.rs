@@ -234,6 +234,7 @@ fn the_whole_floor_can_be_completed() {
     open.enemies.clear();
     // `walk_to` suit la navigation des ennemis, qui exclut les salles sûres.
     open.safe_rooms.clear();
+    open.next = None;
     let mut run = Run::with_level(open);
     run.enter();
     run.add_player(0);
@@ -707,4 +708,44 @@ fn reinforcements_arrive_far_away_and_out_of_sight() {
     run.teleport(32.0, 8.0);
     run.run(0.3);
     assert_eq!(alive(&mut run), before + 1);
+}
+
+#[test]
+fn the_safe_room_is_a_checkpoint_reached_once() {
+    let mut run = Run::quiet();
+    let saved = |run: &Run| run.app.world().resource::<SaveSlot>().load();
+    run.run(0.5);
+    assert!(saved(&run).is_none(), "rien au départ");
+    run.teleport(15.6, 20.4);
+    run.run(0.2);
+    let first = saved(&run).expect("la salle sûre enregistre");
+    run.set::<Health>(|health| health.current = 51.0);
+    run.teleport(2.4, 18.6);
+    run.run(0.2);
+    run.teleport(15.6, 20.4);
+    run.run(0.2);
+    assert_eq!(saved(&run), Some(first), "une seule fois");
+}
+
+#[test]
+fn a_checkpoint_waits_until_nobody_hunts_the_player() {
+    let mut run = Run::with_level(level());
+    run.enter();
+    run.add_player(0);
+    let hunt = |run: &mut Run, state: EnemyState| {
+        let world = run.app.world_mut();
+        for mut brain in world.query::<&mut Brain>().iter_mut(world) {
+            brain.state = state;
+        }
+    };
+    let to = Vec3::new(17.0, 0.0, 18.0);
+    // Traqué dès avant d'entrer.
+    hunt(&mut run, EnemyState::Chase { to, lost: 0.0 });
+    run.teleport(15.6, 20.4);
+    hunt(&mut run, EnemyState::Chase { to, lost: 0.0 });
+    run.run(0.1);
+    assert!(run.app.world().resource::<SaveSlot>().load().is_none());
+    hunt(&mut run, EnemyState::Idle);
+    run.run(0.1);
+    assert!(run.app.world().resource::<SaveSlot>().load().is_some());
 }

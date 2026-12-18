@@ -94,15 +94,6 @@ impl MenuInput<'_, '_> {
         self.mouse.just_pressed(MouseButton::Right)
     }
 
-    pub fn anything(&self) -> bool {
-        self.keys.get_just_pressed().next().is_some()
-            || self.mouse.get_just_pressed().next().is_some()
-            || self
-                .pads
-                .iter()
-                .any(|pad| pad.get_just_pressed().next().is_some())
-    }
-
     /// Curseur en pixels physiques, repère des nœuds de l'interface.
     pub fn pointer(&self) -> Option<Vec2> {
         self.windows.iter().next()?.physical_cursor_position()
@@ -125,7 +116,7 @@ pub fn under_pointer(
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
     NewGame,
-    Continue,
+    Load,
     Resume,
     Title,
     Quit,
@@ -135,7 +126,7 @@ impl Choice {
     fn key(self) -> &'static str {
         match self {
             Self::NewGame => "menu.new",
-            Self::Continue => "menu.continue",
+            Self::Load => "menu.load",
             Self::Resume => "menu.resume",
             Self::Title => "menu.title",
             Self::Quit => "menu.quit",
@@ -148,6 +139,29 @@ impl Choice {
 pub struct ChoiceList {
     selected: usize,
     len: usize,
+    /// Choix affiché mais indisponible.
+    disabled: Option<usize>,
+}
+
+impl ChoiceList {
+    /// Nouvelle partie, charger, quitter : on charge par défaut, s'il y a de quoi.
+    fn title(has_save: bool) -> Self {
+        Self {
+            selected: usize::from(has_save),
+            len: 3,
+            disabled: (!has_save).then_some(1),
+        }
+    }
+
+    /// Choix atteint par ce déplacement, en sautant celui qui est indisponible.
+    fn after(&self, step: i32) -> usize {
+        let wrap = |rank: i32| rank.rem_euclid(self.len as i32);
+        let mut rank = wrap(self.selected as i32 + step);
+        if self.disabled == Some(rank as usize) {
+            rank = wrap(rank + step);
+        }
+        rank as usize
+    }
 }
 
 /// Rang d'un choix dans sa liste.
@@ -179,6 +193,7 @@ fn screen(
             ChoiceList {
                 selected: 0,
                 len: choices.len(),
+                disabled: None,
             },
             GlobalZIndex(20),
             BackgroundColor(Color::srgba(0.03, 0.05, 0.06, shade)),
@@ -220,58 +235,21 @@ fn screen(
         .id()
 }
 
-fn show_title(mut commands: Commands, slot: Option<Res<SaveSlot>>) {
+fn show_title(mut commands: Commands, slot: Res<SaveSlot>) {
     commands.spawn((Camera2d, DespawnOnExit(AppState::MainMenu)));
-    if !slot.is_some_and(|slot| slot.load().is_some()) {
-        // Sans partie à reprendre, il n'y a rien à choisir.
-        commands.spawn((
-            DespawnOnExit(AppState::MainMenu),
-            Node {
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(40),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            children![
-                (Localized("title.name"), text(120.0)),
-                (Localized("title.start"), text(26.0)),
-            ],
-        ));
-        return;
-    }
-    let menu = screen(
-        &mut commands,
-        "title.name",
-        None,
-        &[Choice::Continue, Choice::NewGame, Choice::Quit],
-        1.0,
-    );
-    commands
-        .entity(menu)
-        .insert(DespawnOnExit(AppState::MainMenu));
-}
-
-// Sur le web, l'audio et la capture de la souris exigent ce premier geste de l'utilisateur.
-pub fn start_game(
-    input: MenuInput,
-    lists: Query<(), With<ChoiceList>>,
-    mut next: ResMut<NextState<AppState>>,
-) {
-    if lists.is_empty() && input.anything() {
-        next.set(AppState::Loading);
-    }
+    let choices = [Choice::NewGame, Choice::Load, Choice::Quit];
+    let menu = screen(&mut commands, "title.name", None, &choices, 1.0);
+    commands.entity(menu).insert((
+        ChoiceList::title(slot.load().is_some()),
+        DespawnOnExit(AppState::MainMenu),
+    ));
 }
 
 fn end_choices(slot: &SaveSlot) -> Vec<Choice> {
-    let first = if slot.load().is_some() {
-        Choice::Continue
-    } else {
-        Choice::NewGame
-    };
-    vec![first, Choice::Title]
+    let load = slot.load().is_some().then_some(Choice::Load);
+    load.into_iter()
+        .chain([Choice::NewGame, Choice::Title])
+        .collect()
 }
 
 fn show_game_over(mut commands: Commands, slot: Res<SaveSlot>) {
@@ -347,12 +325,12 @@ fn move_choice(
     let moved = input.pointer_moved();
     let pointer = input.pointer();
     for mut list in &mut lists {
-        let step = input.step().y;
-        let mut selected = (list.selected as i32 + step).rem_euclid(list.len as i32) as usize;
+        let mut selected = list.after(input.step().y);
         if moved
             && let Some((rank, ..)) = ranks
                 .iter()
                 .find(|(_, node, at)| under_pointer(node, at, pointer))
+            && list.disabled != Some(rank.0)
         {
             selected = rank.0;
         }
@@ -375,7 +353,11 @@ fn paint_choices(
         for child in children {
             if let Ok((rank, mut color, mut fill)) = choices.get_mut(*child) {
                 let chosen = rank.0 == list.selected;
-                color.0 = if chosen { ink } else { light };
+                color.0 = match rank.0 {
+                    _ if chosen => ink,
+                    rank if list.disabled == Some(rank) => light.with_alpha(0.3),
+                    _ => light,
+                };
                 fill.0 = if chosen { light } else { Color::NONE };
             }
         }
@@ -416,10 +398,11 @@ fn apply_choice(
                 commands.remove_resource::<PendingRestore>();
                 next.set(AppState::Loading);
             }
-            Choice::Continue => {
-                if let Some(game) = slot.load() {
-                    commands.insert_resource(PendingRestore(game));
-                }
+            Choice::Load => {
+                let Some(game) = slot.load() else {
+                    continue;
+                };
+                commands.insert_resource(PendingRestore(game));
                 next.set(AppState::Loading);
             }
             Choice::Resume => *overlay = Overlay::Closed,
@@ -438,5 +421,23 @@ fn apply_choice(
 pub fn pause_while_open(overlay: Res<Overlay>, mut requests: MessageWriter<RequestPause>) {
     if overlay.is_changed() {
         requests.write(RequestPause(overlay.is_open()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ChoiceList;
+
+    #[test]
+    fn the_title_preselects_loading_when_possible() {
+        let saved = ChoiceList::title(true);
+        assert_eq!(saved.selected, 1);
+        assert_eq!((saved.after(-1), saved.after(1)), (0, 2));
+        // Sans sauvegarde, « charger » se voit mais ne se choisit pas.
+        let mut fresh = ChoiceList::title(false);
+        assert_eq!(fresh.selected, 0);
+        assert_eq!((fresh.after(0), fresh.after(1), fresh.after(-1)), (0, 2, 2));
+        fresh.selected = 2;
+        assert_eq!((fresh.after(-1), fresh.after(1)), (0, 0));
     }
 }

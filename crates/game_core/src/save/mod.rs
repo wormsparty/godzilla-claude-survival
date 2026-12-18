@@ -1,4 +1,6 @@
 //! Sauvegarde : un instantané sérialisable de la partie, derrière le trait `SaveStorage`.
+//! Elle est automatique : des points de contrôle, déclarés dans les niveaux.
+//! Le passage d'un niveau au suivant réutilise les mêmes enregistrements.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -10,22 +12,27 @@ use crate::{
     enemies::{self, Body, Brain, Climb, Enemy, EnemyState, SpawnIndex},
     interaction::{Container, NetIds, Pickup},
     inventory::{Inventory, Stash},
-    level::{Door, LevelData, LevelSystems, Lock, Reinforcements},
-    monster::MonsterPhase,
+    level::{Block, Door, LevelCompleted, LevelData, LevelSystems, Lock, Reinforcements},
+    monster::{Encounter, MonsterPhase, Wounds},
     player::{Facing, Lamp, PlayerId, PlayerTuning, Vitals},
     rng::GameRng,
 };
 
 /// À augmenter quand une ancienne sauvegarde ne doit plus être reprise.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 4;
 
 pub struct SavePlugin;
 
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SaveSlot>()
+            .init_resource::<Checkpoints>()
             .add_message::<SaveRequested>()
             .add_message::<SaveDone>()
+            .add_systems(
+                OnEnter(AppState::InGame),
+                forget_checkpoints.in_set(LevelSystems::Populate),
+            )
             .add_systems(
                 OnEnter(AppState::InGame),
                 restore
@@ -33,8 +40,23 @@ impl Plugin for SavePlugin {
                     .run_if(resource_exists::<PendingRestore>),
             )
             .add_systems(
+                OnEnter(AppState::InGame),
+                arrive
+                    .after(LevelSystems::Populate)
+                    .run_if(resource_exists::<Passage>)
+                    .run_if(resource_exists::<PlayerTuning>),
+            )
+            .add_systems(
                 FixedPostUpdate,
-                save.run_if(resource_exists::<LevelData>)
+                leave
+                    .run_if(in_state(AppState::InGame))
+                    .run_if(resource_exists::<LevelData>),
+            )
+            .add_systems(
+                FixedPostUpdate,
+                (reach_checkpoint.run_if(in_state(AppState::InGame)), save)
+                    .chain()
+                    .run_if(resource_exists::<LevelData>)
                     .run_if(resource_exists::<PlayerTuning>),
             );
     }
@@ -95,7 +117,66 @@ impl SaveSlot {
 #[derive(Resource, Clone, Debug)]
 pub struct PendingRestore(pub SaveGame);
 
-/// Rien ne l'envoie encore dans le jeu : la façon de sauvegarder reste à choisir.
+/// Points de contrôle déjà atteints dans ce niveau : chacun ne sert qu'une fois.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Checkpoints {
+    /// Rangs dans `LevelData::checkpoints`.
+    areas: Vec<usize>,
+    /// Le monstre est reparti.
+    encounter: bool,
+}
+
+fn forget_checkpoints(mut checkpoints: ResMut<Checkpoints>) {
+    *checkpoints = Checkpoints::default();
+}
+
+/// Demande une sauvegarde au premier passage d'un point de contrôle. Tant qu'un danger est là,
+/// il attend : on ne doit jamais reprendre dans les bras d'un ennemi.
+fn reach_checkpoint(
+    level: Res<LevelData>,
+    phase: Res<MonsterPhase>,
+    encounter: Res<Encounter>,
+    players: Query<(&PlayerId, &Position, &Vitals)>,
+    enemies: Query<&Brain, With<Enemy>>,
+    mut checkpoints: ResMut<Checkpoints>,
+    mut requests: MessageWriter<SaveRequested>,
+) {
+    let hunted = enemies.iter().any(|brain| {
+        matches!(
+            brain.state,
+            EnemyState::Chase { .. } | EnemyState::Attack { .. }
+        )
+    });
+    if *phase != MonsterPhase::Dormant || hunted {
+        return;
+    }
+    let alive = || players.iter().filter(|(.., vitals)| !vitals.is_dead());
+    let mut by = None;
+    for (index, area) in level.checkpoints.iter().enumerate() {
+        if checkpoints.areas.contains(&index) {
+            continue;
+        }
+        let first = alive()
+            .filter(|(_, at, _)| area.contains(at.0.xz()))
+            .map(|(id, ..)| *id)
+            .min();
+        if first.is_some() {
+            checkpoints.areas.push(index);
+            by = by.or(first);
+        }
+    }
+    // Sur la sortie, le niveau se termine : reprendre là ramènerait droit à la fin.
+    let leaving = alive().any(|(_, at, _)| level.exit.contains(at.0.xz()));
+    if encounter.is_over() && !checkpoints.encounter && !leaving {
+        let first = alive().map(|(id, ..)| *id).min();
+        checkpoints.encounter = first.is_some();
+        by = by.or(first);
+    }
+    if let Some(player) = by {
+        requests.write(SaveRequested { player });
+    }
+}
+
 #[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct SaveRequested {
     pub player: PlayerId,
@@ -104,7 +185,7 @@ pub struct SaveRequested {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SaveOutcome {
     Saved,
-    /// Le monstre est là, ou le lieu n'est pas sûr.
+    /// Le monstre est là.
     Forbidden,
     Failed,
 }
@@ -121,6 +202,8 @@ pub struct SaveGame {
     pub level: String,
     rng: GameRng,
     phase: MonsterPhase,
+    wounds: Wounds,
+    encounter: Encounter,
     ids: NetIds,
     stash: Stash,
     players: Vec<PlayerRecord>,
@@ -129,6 +212,9 @@ pub struct SaveGame {
     searched: Vec<NetId>,
     enemies: Vec<EnemyRecord>,
     reinforcements: Reinforcements,
+    checkpoints: Checkpoints,
+    /// Volumes du décor réduits en carcasse.
+    broken: Vec<NetId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -140,6 +226,114 @@ struct PlayerRecord {
     inventory: Inventory,
     weapon: WeaponKind,
     lamp: Lamp,
+}
+
+type PlayerState<'a> = (
+    &'a PlayerId,
+    &'a Position,
+    &'a Facing,
+    &'a Health,
+    &'a Inventory,
+    &'a Weapon,
+    &'a Lamp,
+    &'a Vitals,
+);
+
+/// Joueurs debout, dans un ordre fixe.
+fn record(players: &Query<PlayerState>) -> Vec<PlayerRecord> {
+    let mut records: Vec<_> = players
+        .iter()
+        .filter(|player| !player.7.is_dead())
+        .map(
+            |(id, at, facing, health, inventory, weapon, lamp, _)| PlayerRecord {
+                id: *id,
+                at: at.0,
+                facing: *facing,
+                health: *health,
+                inventory: inventory.clone(),
+                weapon: weapon.kind,
+                lamp: *lamp,
+            },
+        )
+        .collect();
+    records.sort_by_key(|player| player.id);
+    records
+}
+
+fn revive(commands: &mut Commands, player: &PlayerRecord) {
+    let loaded = player
+        .inventory
+        .find(player.weapon.item())
+        .map_or(0, |stack| stack.charge);
+    commands.spawn((
+        player.id,
+        Transform::from_translation(player.at),
+        player.facing,
+        player.health,
+        player.inventory.clone(),
+        Weapon::new(player.weapon, loaded),
+        player.lamp,
+        DespawnOnExit(AppState::InGame),
+    ));
+}
+
+/// Ce que l'on emporte d'un niveau au suivant. Présente de la sortie à l'entrée en jeu.
+#[derive(Resource, Clone, Debug)]
+pub struct Passage {
+    pub level: String,
+    players: Vec<PlayerRecord>,
+    stash: Stash,
+    wounds: Wounds,
+}
+
+/// Sortie atteinte : niveau suivant, ou fin de la partie.
+fn leave(
+    mut commands: Commands,
+    mut done: MessageReader<LevelCompleted>,
+    level: Res<LevelData>,
+    stash: Res<Stash>,
+    wounds: Res<Wounds>,
+    players: Query<PlayerState>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if done.read().count() == 0 {
+        return;
+    }
+    let Some(following) = &level.next else {
+        next.set(AppState::Ending);
+        return;
+    };
+    commands.insert_resource(Passage {
+        level: following.clone(),
+        players: record(&players),
+        stash: stash.clone(),
+        wounds: wounds.clone(),
+    });
+    next.set(AppState::Loading);
+}
+
+fn arrive(
+    mut commands: Commands,
+    passage: Res<Passage>,
+    level: Res<LevelData>,
+    tuning: Res<PlayerTuning>,
+    mut wounds: ResMut<Wounds>,
+) {
+    *wounds = passage.wounds.clone();
+    commands.insert_resource(passage.stash.clone());
+    for (rank, player) in passage.players.iter().enumerate() {
+        // Côte à côte, pour ne pas naître l'un dans l'autre.
+        let start = level.start.at + Vec2::X * rank as f32;
+        revive(
+            &mut commands,
+            &PlayerRecord {
+                at: Vec3::new(start.x, tuning.body.center_height(), start.y),
+                facing: Facing(level.start.yaw.to_radians()),
+                ..player.clone()
+            },
+        );
+    }
+    commands.remove_resource::<Passage>();
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,25 +350,17 @@ struct EnemyRecord {
 fn save(
     mut requests: MessageReader<SaveRequested>,
     level: Res<LevelData>,
-    phase: Res<MonsterPhase>,
+    (phase, wounds, encounter): (Res<MonsterPhase>, Res<Wounds>, Res<Encounter>),
     rng: Res<GameRng>,
     ids: Res<NetIds>,
     stash: Res<Stash>,
-    reinforcements: Res<Reinforcements>,
+    (reinforcements, checkpoints): (Res<Reinforcements>, Res<Checkpoints>),
     mut slot: ResMut<SaveSlot>,
-    players: Query<(
-        &PlayerId,
-        &Position,
-        &Facing,
-        &Health,
-        &Inventory,
-        &Weapon,
-        &Lamp,
-        &Vitals,
-    )>,
+    players: Query<PlayerState>,
     doors: Query<(&NetId, &Door)>,
     pickups: Query<(&NetId, &Pickup, &Transform)>,
     containers: Query<(&NetId, &Container)>,
+    blocks: Query<(&NetId, &Block)>,
     enemies: Query<(
         &SpawnIndex,
         &Position,
@@ -187,10 +373,7 @@ fn save(
     mut done: MessageWriter<SaveDone>,
 ) {
     for request in requests.read() {
-        let safe = players
-            .iter()
-            .any(|(id, at, ..)| *id == request.player && level.is_safe(at.0));
-        let outcome = if !safe || *phase != MonsterPhase::Dormant {
+        let outcome = if *phase != MonsterPhase::Dormant {
             SaveOutcome::Forbidden
         } else {
             let mut game = SaveGame {
@@ -198,23 +381,11 @@ fn save(
                 level: level.name.clone(),
                 rng: rng.clone(),
                 phase: *phase,
+                wounds: wounds.clone(),
+                encounter: encounter.clone(),
                 ids: ids.clone(),
                 stash: stash.clone(),
-                players: players
-                    .iter()
-                    .filter(|player| !player.7.is_dead())
-                    .map(
-                        |(id, at, facing, health, inventory, weapon, lamp, _)| PlayerRecord {
-                            id: *id,
-                            at: at.0,
-                            facing: *facing,
-                            health: *health,
-                            inventory: inventory.clone(),
-                            weapon: weapon.kind,
-                            lamp: *lamp,
-                        },
-                    )
-                    .collect(),
+                players: record(&players),
                 doors: doors.iter().map(|(id, d)| (*id, d.lock, d.open)).collect(),
                 pickups: pickups
                     .iter()
@@ -241,13 +412,19 @@ fn save(
                     )
                     .collect(),
                 reinforcements: reinforcements.clone(),
+                checkpoints: checkpoints.clone(),
+                broken: blocks
+                    .iter()
+                    .filter(|(_, block)| block.broken)
+                    .map(|(id, _)| *id)
+                    .collect(),
             };
             // Un ordre fixe : deux sauvegardes du même instant sont identiques.
-            game.players.sort_by_key(|p| p.id);
             game.doors.sort_by_key(|d| d.0.0);
             game.pickups.sort_by_key(|p| p.0.0);
             game.searched.sort_by_key(|id| id.0);
             game.enemies.sort_by_key(|e| e.index);
+            game.broken.sort_by_key(|id| id.0);
             match ron::to_string(&game)
                 .map_err(|error| error.to_string())
                 .and_then(|text| slot.0.write(&text))
@@ -273,17 +450,28 @@ fn restore(
     level: Res<LevelData>,
     mut rng: ResMut<GameRng>,
     mut phase: ResMut<MonsterPhase>,
+    mut wounds: ResMut<Wounds>,
+    mut encounter: ResMut<Encounter>,
     mut doors: Query<(&NetId, &mut Door)>,
     mut containers: Query<(&NetId, &mut Container)>,
+    mut blocks: Query<(Entity, &NetId, &mut Block)>,
     pickups: Query<Entity, With<Pickup>>,
     old_enemies: Query<Entity, With<Enemy>>,
 ) {
     let game = &pending.0;
     *rng = game.rng.clone();
     *phase = game.phase;
+    *wounds = game.wounds.clone();
+    *encounter = game.encounter.clone();
     commands.insert_resource(game.ids.clone());
     commands.insert_resource(game.stash.clone());
     commands.insert_resource(game.reinforcements.clone());
+    commands.insert_resource(game.checkpoints.clone());
+    for (entity, id, mut block) in &mut blocks {
+        if game.broken.contains(id) {
+            block.wreck(entity, &mut commands);
+        }
+    }
     for (id, mut door) in &mut doors {
         if let Some((_, lock, open)) = game.doors.iter().find(|door| door.0 == *id) {
             door.lock = *lock;
@@ -322,20 +510,7 @@ fn restore(
         }
     }
     for player in &game.players {
-        let loaded = player
-            .inventory
-            .find(player.weapon.item())
-            .map_or(0, |stack| stack.charge);
-        commands.spawn((
-            player.id,
-            Transform::from_translation(player.at),
-            player.facing,
-            player.health,
-            player.inventory.clone(),
-            Weapon::new(player.weapon, loaded),
-            player.lamp,
-            DespawnOnExit(AppState::InGame),
-        ));
+        revive(&mut commands, player);
     }
     commands.remove_resource::<PendingRestore>();
 }

@@ -1,6 +1,6 @@
 //! Habillage provisoire d'un niveau : murs, portes, meubles, objets, lampes, lampe torche.
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
 use bevy::{
     light::{CascadeShadowConfigBuilder, NotShadowCaster},
@@ -12,10 +12,13 @@ use game_core::{
     inventory::ItemKind,
     level::{Door, LevelData, LevelSystems, Lock, PropKind, PropSpec, safe_door},
     player::{Facing, Lamp, PlayerId, PlayerTuning, Vitals},
-    save::PendingRestore,
+    save::{Passage, PendingRestore},
 };
 
+mod outdoors;
+
 use crate::{
+    audio::Acoustics,
     camera::{CameraSystems, ShoulderCamera},
     dev::LaunchOptions,
     input::LocalPlayer,
@@ -32,7 +35,10 @@ impl Plugin for ClientLevelPlugin {
         app.add_systems(
             OnEnter(AppState::InGame),
             (
-                start_player.run_if(not(resource_exists::<PendingRestore>)),
+                start_player.run_if(
+                    not(resource_exists::<PendingRestore>)
+                        .and_then(not(resource_exists::<Passage>)),
+                ),
                 build_scenery,
             )
                 .after(LevelSystems::Populate)
@@ -42,13 +48,20 @@ impl Plugin for ClientLevelPlugin {
             Update,
             (
                 adopt_player,
-                (dress_doors, dress_pickups, dress_furniture),
+                (
+                    dress_doors,
+                    dress_pickups,
+                    dress_furniture,
+                    outdoors::dress_blocks,
+                ),
                 (
                     swing_doors,
                     flicker,
                     choose_shadows,
                     float_pickups,
                     open_containers,
+                    outdoors::swap_wrecks,
+                    outdoors::waver,
                 ),
             )
                 .chain()
@@ -209,7 +222,17 @@ fn flicker(time: Res<Time>, mut lamps: Query<(&Flicker, &mut PointLight)>) {
 /// Hauteur de l'étage au-dessus de la rue.
 const STREET_DEPTH: f32 = 14.0;
 
-fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit) {
+fn build_scenery(
+    mut commands: Commands,
+    level: Res<LevelData>,
+    mut kit: InkKit,
+    mut acoustics: ResMut<Acoustics>,
+) {
+    *acoustics = if level.roof {
+        Acoustics::Indoor
+    } else {
+        Acoustics::Outdoor
+    };
     let Some(moon) = kit.style().map(|style| style.moon.direction()) else {
         error!("style absent");
         return;
@@ -244,15 +267,15 @@ fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit)
     let (middle, extent) = (level.bounds.center(), level.bounds.1 - level.bounds.0);
     let slab = Vec3::new(extent.x + 0.4, 0.2, extent.y + 0.4);
     for (y, ink) in [(-0.1, floor), (level.height + 0.1, ceiling)] {
+        if !level.roof {
+            break;
+        }
         let at = Vec3::new(middle.x, y, middle.y);
         block(at, slab, 0.0, &ink);
     }
     // Montants des fenêtres.
     for (at, width) in &level.windows {
-        let along_x = [level.bounds.0.y, level.bounds.1.y]
-            .iter()
-            .any(|z| (z - at.y).abs() < 0.05);
-        let yaw = if along_x { 0.0 } else { FRAC_PI_2 };
+        let yaw = level.wall_yaw(*at);
         let turn = Quat::from_rotation_y(yaw);
         for (offset, size) in [
             (Vec3::Y * 1.65, Vec3::new(0.05, 1.3, 0.06)),
@@ -286,6 +309,23 @@ fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit)
             });
         }
     }
+    for prop in &level.props {
+        add_prop(&mut batch, &mut kit, prop);
+    }
+    if !level.roof {
+        outdoors::build(&mut commands, &mut kit, &mut batch, &level);
+        batch.spawn(&mut commands, &mut kit);
+        return;
+    }
+    // Les boîtes suivantes partent dans le même lot.
+    let mut block = |at: Vec3, size: Vec3, yaw: f32, ink: &_| {
+        let turn = Quat::from_rotation_y(yaw);
+        batch.add(
+            ink,
+            size,
+            Transform::from_translation(at).with_rotation(turn),
+        );
+    };
     // Panneau de sortie au-dessus de l'escalier.
     let exit = level.exit.center();
     let sign = Vec3::new(exit.x, 2.45, level.exit.0.y + 0.15);
@@ -331,9 +371,6 @@ fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit)
         0.0,
         &street,
     );
-    for prop in &level.props {
-        add_prop(&mut batch, &mut kit, prop);
-    }
     batch.spawn(&mut commands, &mut kit);
 }
 
@@ -613,7 +650,7 @@ fn dress_pickups(
                 (v(0.0, 0.1, 0.0), v(0.13, 0.05, 0.161), 0.2),
                 (v(0.0, 0.22, 0.0), v(0.12, 0.04, 0.03), 0.3),
             ],
-            ItemKind::PharmacyKey | ItemKind::StairsBadge => &[
+            ItemKind::PharmacyKey | ItemKind::StairsBadge | ItemKind::StationKey => &[
                 (v(0.0, 0.012, 0.0), v(0.1, 0.02, 0.15), 2.3),
                 (v(0.0, 0.02, -0.03), v(0.06, 0.012, 0.04), 0.2),
             ],

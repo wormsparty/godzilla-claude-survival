@@ -11,8 +11,9 @@ use game_core::{
 use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
-use super::{LaunchOptions, giant, range};
+use super::{LaunchOptions, range};
 use crate::camera::ShoulderCamera;
+use crate::monster::body;
 use crate::render::{
     InkCamera, InkMaterial, InkParams, InkStyle, PaletteBlend, StyleAssets, WEBGL2,
     ink_material::HatchTexture,
@@ -30,7 +31,7 @@ impl Plugin for ScenesPlugin {
         )
         .add_systems(
             Update,
-            (giant::breathe, range::animate_targets).run_if(in_state(AppState::InGame)),
+            range::animate_targets.run_if(in_state(AppState::InGame)),
         );
     }
 }
@@ -82,7 +83,8 @@ fn spawn_scene(
         "style" => {
             street(&mut stage);
             let giant = Vec3::new(7.0, 0.0, -112.0);
-            giant::spawn(&mut stage, giant);
+            let stance = body::profile(giant);
+            stage.commands.spawn((stance, stance.body()));
             blend.origin = giant + Vec3::Y * 40.0;
             Some(
                 Transform::from_xyz(-1.6, 1.75, 9.0)
@@ -90,7 +92,7 @@ fn spawn_scene(
             )
         }
         unknown => {
-            error!("scène inconnue : {unknown} (choix : hospital, test, style)");
+            error!("scène inconnue : {unknown} (choix : hospital, street, test, style)");
             Some(Transform::from_xyz(0.0, 2.0, 5.0))
         }
     };

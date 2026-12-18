@@ -35,10 +35,6 @@ impl Plugin for ClientUiPlugin {
         )
         .add_systems(OnExit(AppState::InGame), close_overlay)
         .add_systems(PreStartup, (install_font, load_locale))
-        .add_systems(
-            Update,
-            menu::start_game.run_if(in_state(AppState::MainMenu)),
-        )
         .add_systems(Update, apply_locale);
     }
 }
@@ -106,6 +102,7 @@ pub fn item_key(item: ItemKind) -> &'static str {
         ItemKind::Satchel => "item.satchel",
         ItemKind::PharmacyKey => "item.pharmacy_key",
         ItemKind::StairsBadge => "item.stairs_badge",
+        ItemKind::StationKey => "item.station_key",
     }
 }
 
@@ -155,35 +152,7 @@ fn apply_locale(
 
 #[cfg(test)]
 mod tests {
-    use bevy::state::app::StatesPlugin;
-
-    use super::{menu::start_game, *};
-
-    #[test]
-    fn any_key_starts_the_game() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin))
-            .insert_state(AppState::MainMenu)
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .add_message::<CursorMoved>()
-            .add_systems(Update, start_game.run_if(in_state(AppState::MainMenu)));
-        app.update();
-        app.update();
-        assert_eq!(
-            **app.world().resource::<State<AppState>>(),
-            AppState::MainMenu
-        );
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyA);
-        app.update();
-        app.update();
-        assert_eq!(
-            **app.world().resource::<State<AppState>>(),
-            AppState::Loading
-        );
-    }
+    use super::*;
 
     #[test]
     fn shipped_locale_is_valid() {

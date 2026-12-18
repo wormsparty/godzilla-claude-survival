@@ -44,6 +44,7 @@ pub enum ItemKind {
     Satchel,
     PharmacyKey,
     StairsBadge,
+    StationKey,
 }
 
 impl ItemKind {

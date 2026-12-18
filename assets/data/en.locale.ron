@@ -2,11 +2,10 @@
 // {} est remplacé par un nom d'objet.
 (
     texts: {
-        "title.start": "Press any key",
         "title.name": "RESSAC",
 
         "menu.new": "New Game",
-        "menu.continue": "Continue",
+        "menu.load": "Load Game",
         "menu.resume": "Resume",
         "menu.title": "Main Menu",
         "menu.quit": "Quit",
@@ -45,7 +44,7 @@
         "say.unbolted": "Unlocked",
         "say.used": "Used {}",
         "say.knife_broke": "Knife broken",
-        "say.saved": "Game saved",
+        "say.saved": "Checkpoint",
         "say.unsafe": "Can't save now",
         "say.save_failed": "Save failed",
 
@@ -69,5 +68,7 @@
         "item.pharmacy_key.about": "Unlocks the hospital pharmacy.",
         "item.stairs_badge": "Stairwell Keycard",
         "item.stairs_badge.about": "Unlocks the stairwell door.",
+        "item.station_key": "Station Key",
+        "item.station_key.about": "Unlocks the metro station on the seafront.",
     },
 )

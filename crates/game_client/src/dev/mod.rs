@@ -16,7 +16,6 @@ use game_core::{
 use crate::{platform, render::PaletteBlend};
 
 mod autopilot;
-mod giant;
 mod range;
 mod scenes;
 

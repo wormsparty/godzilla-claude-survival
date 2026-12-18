@@ -37,14 +37,37 @@ struct EffectParts {
 }
 
 #[derive(Component)]
-struct Lifetime {
+pub struct Lifetime {
     left: f32,
     total: f32,
     shrink: bool,
 }
 
+impl Lifetime {
+    /// Rétrécit jusqu'à disparaître.
+    pub fn fading(seconds: f32) -> Self {
+        Self {
+            left: seconds,
+            total: seconds,
+            shrink: true,
+        }
+    }
+
+    pub fn lasting(seconds: f32) -> Self {
+        Self {
+            shrink: false,
+            ..Self::fading(seconds)
+        }
+    }
+}
+
+/// Morceau qui tombe en tournant.
 #[derive(Component)]
-struct Debris(Vec3);
+pub struct Debris(pub Vec3);
+
+/// Trait ou boule qui file tout droit.
+#[derive(Component)]
+pub struct Gust(pub Vec3);
 
 #[derive(Component)]
 struct BulletHole(u32);
@@ -209,8 +232,15 @@ fn show_shots(
     }
 }
 
-fn fly(time: Res<Time>, mut debris: Query<(&mut Debris, &mut Transform)>) {
+fn fly(
+    time: Res<Time>,
+    mut debris: Query<(&mut Debris, &mut Transform), Without<Gust>>,
+    mut gusts: Query<(&Gust, &mut Transform)>,
+) {
     let dt = time.delta_secs();
+    for (gust, mut transform) in &mut gusts {
+        transform.translation += gust.0 * dt;
+    }
     for (mut piece, mut transform) in &mut debris {
         piece.0.y -= 9.8 * dt;
         transform.translation += piece.0 * dt;

@@ -1,6 +1,6 @@
 # AGENTS.md : jeu de survie / action avec monstre géant
 
-Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2 et M3 réalisés, en attente de validation des sensations par l'utilisateur. Ensuite : M4.** Cocher les jalons au fur et à mesure.
+Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2, M3 et M4 réalisés, en attente de validation des sensations par l'utilisateur. Ne pas commencer M5 avant la validation de M4.** Cocher les jalons au fur et à mesure.
 
 Les noms (héroïne, ville, monstre) et les valeurs chiffrées sont des points de départ. Les valeurs doivent vivre dans des fichiers de données, pas dans le code.
 
@@ -85,7 +85,7 @@ Perception par vue et ouïe (tir, course, verre). États : repos, enquête, pour
 
 ### Sauvegarde
 
-**À redéfinir avec l'utilisateur**, voir section 7. Intention de départ : manuelle en salle sûre, plus un point de contrôle automatique avant chaque apparition scriptée et avant le combat final. Interdite pendant une apparition. La sauvegarde contient la graine aléatoire et l'état du directeur.
+**Points de contrôle automatiques aux moments majeurs**, décidé par l'utilisateur le 2026-12-18 « pour l'instant » : salle sûre, étape clé d'un niveau, avant chaque apparition scriptée, après le départ du monstre, avant le combat final. Jamais pendant une apparition. La sauvegarde contient la graine aléatoire et l'état du directeur.
 
 ## 3. Le monstre
 
@@ -201,7 +201,7 @@ Rendu non photoréaliste de type **affiche sérigraphiée à l'encre**. Ce que l
 | Ressac | Script Blender | Voir ci-dessous |
 | Décors | Scripts Blender, kit modulaire | Grille de 2 m, pièces réutilisables |
 | Textures d'encre | Générées par script | Hachures, trame, bruit |
-| Effets sonores | Bibliothèques libres et synthèse | Synthèse par `tools/audio/sfx.py`, pistolet enregistré par `tools/audio/gunshot.py` (CC0) et `handling.py` (CC0 et CC-BY) |
+| Effets sonores | Bibliothèques libres et synthèse | Synthèse par `tools/audio/sfx.py`, `survival.py` et `monster.py`, pistolet enregistré par `tools/audio/gunshot.py` (CC0) et `handling.py` (CC0 et CC-BY) |
 | Musique | Synthèse par `tools/audio/music.py`, provisoire | Voir section 6. L'utilisateur pourra la remplacer |
 
 **Anatomie de Ressac :** créature marine bipède et voûtée, bras très longs, crête dorsale en lames de corail, branchies lumineuses sur le cou et les flancs, queue en éventail, tête étroite sans ressemblance avec un T. rex.
@@ -228,7 +228,7 @@ Règles :
 - `game_client/src/audio/music.rs` lit `MonsterPhase` et applique les mixages de `main.music.ron`. L'arrivée relance le thème sur son premier temps, les autres entrées attendent la mesure.
 - Toutes les pistes jouent en permanence, même muettes. Kira peut les lancer dans deux blocs audio différents : `align` mesure l'écart et le rattrape.
 - **Remplacer la musique** : garder les mêmes noms de fichiers et une longueur identique pour toutes les pistes, puis reporter tempo et nombre de mesures dans `main.music.ron` et dans le test `bars_follow_the_generated_files`.
-- Les mixages « abri » et « fenêtre d'attaque » attendent que la simulation signale ces situations.
+- Pendant `Rampage`, `Encounter.mood` choisit le mixage : `shelter` (souffle), `opening` (branchies ouvertes), sinon la poursuite.
 
 ## 7. Architecture technique
 
@@ -299,14 +299,27 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Munitions** : la réserve est ce que contient l'inventaire. `Arsenal` n'existe plus.
 - **Inventaire** : il ne change que par des messages `InventoryRequest`, traités dans `Update` pour fonctionner pendant la pause.
 - **Navigation** : deux maillages, refaits quand une porte change. Le Noyé pousse les portes, le Rampant non. Les salles sûres en sont exclues.
-- **Sauvegarde** : le dictaphone est retiré à la demande de l'utilisateur (2026-12-18), la façon de sauvegarder reste à choisir avec lui. Le moteur reste en place et testé, il suffit d'envoyer `SaveRequested`. D'ici là, une mort fait recommencer la partie. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
+- **Sauvegarde** : chaque niveau déclare ses `checkpoints`, des zones qui enregistrent à leur premier passage. Elles attendent qu'aucun ennemi ne traque le joueur. Une seule sauvegarde, que le premier point de contrôle d'une nouvelle partie remplace.
+- **Écran titre** : `New Game`, `Load Game`, `Quit`. `Load Game` est présélectionné s'il y a une sauvegarde, grisé sinon. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
 - **Niveaux** : `assets/levels/*.level.ron` décrit murs, portes, meubles, lampes, objets et ennemis. `game_core` pose la simulation, `game_client/src/level` l'habille.
 - **Ennemis provisoires** : formes articulées par code (`creatures/`), en attendant M6. Un corps collé à la caméra est masqué.
 - **Décors fixes** : toujours passer par `InkBatch`, qui les fond par matériau et par secteur. Une lampe à ombres redessine six fois chaque entité. Seules les deux plus proches calculent la leur.
 - **Fils d'exécution** : 6 au plus (`MAX_THREADS`). Avec les 28 de la machine, l'image prenait 24 ms au lieu de 7.
 - **Menus** : `ui::Overlay` dit quel menu recouvre le jeu. Leurs touches sont fixes jusqu'aux options de M8.
 - **Police** : Noto Sans réduite au latin. Celle de Bevy n'a pas tous les accents.
-- **Reporté** : le pistolet de détresse attend M4, où il sert contre Ressac.
+- **Reporté** : le pistolet de détresse, voir M4.
+
+### Monstre : décisions prises en M4
+
+- **Rue** : `street.level.ron` suit l'hôpital (champ `next`). Santé, sac, coffre et blessures de Ressac passent par la ressource `Passage`. L'entrée de la rue est un point de contrôle.
+- **Simulation** : `monster/encounter.rs` mène le cycle et les attaques, `stance.rs` la posture, `wounds.rs` les plafonds et les marques. `game_client/src/monster` construit le corps à partir de `Stance` : changer un membre dans l'un oblige à changer l'autre.
+- **Trois attaques**, apprises dans l'ordre : gravats lancés (courir), souffle (s'abriter derrière du solide, une voiture ne sert qu'une fois), main abattue (s'écarter). Les branchies s'ouvrent pendant les deux dernières.
+- **Camion-citerne** : il blesse Ressac si une main est proche, qu'on tire dessus ou que la main l'écrase.
+- **Orientation** : de trois quarts pour que la silhouette se lise, de face pour souffler. Sinon sa gueule est derrière les façades, qui abritent la moitié de la rue.
+- **Arrivée** : le présage ne s'achève que si un joueur est dans une zone `reveal`, où la vue est dégagée, ou à la durée maximale.
+- **Fin** : il repart quand tous les joueurs vivants sont dans l'abri (`haven`), au plafond de dégâts ou après 150 s. La sortie n'agit qu'ensuite.
+- **Décor fragile** : `Block` a deux versions préparées, intacte et en carcasse (`level/outdoors.rs`).
+- **Secousses** : rotation de caméra seulement, réglées par `shake.intensity` dans `main.camera.ron`, 0 pour les supprimer.
 
 ### Règles pour la coop future
 
@@ -327,7 +340,7 @@ Modèle prévu : **un joueur héberge et fait autorité**, l'autre se connecte e
 2. Pas de `std::fs`, `std::thread`, `std::net` ni `std::time::Instant` hors de `platform/`. Utiliser l'`AssetServer`, les tâches Bevy et `Time`.
 3. Sauvegardes derrière un trait `SaveStorage` : fichiers sur desktop, stockage du navigateur plus tard.
 4. Cible web : **WebGL2**, décidé avec l'utilisateur le 2026-12-18 à la place de WebGPU, encore désactivé par défaut dans Firefox sous Linux. Limites sur le web : pas de compute shader ni de storage buffer, une seule lumière directionnelle à une cascade, une seule lampe ponctuelle à ombres, et pas d'ombre pour la lampe torche quand la lune en projette (`render::WEBGL2`). Tout effet qui en demande plus doit pouvoir être désactivé.
-5. Sur le web, l'audio et la capture de la souris exigent une action de l'utilisateur : garder un écran « Appuyer pour commencer ».
+5. Sur le web, l'audio et la capture de la souris exigent une action de l'utilisateur : le menu titre en tient lieu.
 6. Surveiller le poids des assets : objectif de 150 Mo au total.
 
 ### Performance
@@ -364,6 +377,9 @@ Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigatio
 ### [ ] M4 : Le monstre arrive
 Ressac provisoire à l'échelle, cycle complet, palette et musique synchronisées, une apparition scriptée jouable, points faibles, opportunité environnementale, dégâts persistants.
 **Critères :** le changement de rythme se ressent immédiatement. On peut survivre sans tirer ou prendre un risque pour le blesser. **Validation de l'utilisateur.** C'est le cœur du jeu : itérer ici avant de produire du contenu.
+**Vérifié le 2026-12-18 :** par simulation sans fenêtre, rue survivable sans tirer sur 6 graines, souffle arrêté par un abri, branchies, camion, plafond de 500, deux joueurs. En jeu, par captures : présage, arrivée (16:9 et 21:9), les trois attaques, explosion, abri, départ, passage depuis l'hôpital. Rue, RTX 4060 Ti, build de dev : 2,9 à 3,1 ms par image en moyenne, 4,1 à 4,5 ms au 99e centile ; 3,8 et 5,1 ms en 3440×1440.
+**Reste à valider :** une partie manette ou clavier en main, la peur et la lisibilité des attaques, l'équilibrage, et tous les sons du monstre à l'oreille. Cocher M4 ensuite.
+**Reporté :** pistolet de détresse, dont l'usage contre Ressac dépend de cette validation. L'apparition a lieu dans la rue et non par une façade d'hôpital arrachée, à reprendre en M6 avec les décors définitifs.
 
 ### [ ] M5 : Directeur
 Probabilités, conditions, faux présages, apparition garantie, scénarios par zone, journal et outils de debug.
@@ -400,10 +416,11 @@ cargo wasm                       vérifie game_core et game_client en WASM
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>` (`hospital`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra. L'écran de l'utilisateur est un 3440×1440 : vérifier aussi en 21:9.
+- Options de lancement en dev : `--scene <nom>` (`hospital`, `street`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra. L'écran de l'utilisateur est un 3440×1440 : vérifier aussi en 21:9.
 - Vérifier une sensation sans clavier : `cargo dev -- --scene test --act aim,fire --frames 6,1 --screenshot <fichier>`. Le pilote automatique passe par les vraies entrées et ne capture pas la souris.
+- Aller droit à une situation : `cargo dev -- --scene street --phase rampage --spawn 1.2,-46`. Pour essayer des réglages sans toucher au dépôt, pointer `BEVY_ASSET_ROOT` vers un dossier qui contient une copie de `assets/`.
 - Écouter la musique en jeu : `cargo dev -- --scene style --cycle 8`.
-- `--act confirm` valide les menus, pour enchaîner mort et reprise. Changer `XDG_DATA_HOME` isole la sauvegarde pendant un essai.
+- `--act confirm` valide les menus, pour enchaîner mort et reprise. Changer `XDG_DATA_HOME` isole la sauvegarde pendant un essai. Avec `--scene`, elle reste en mémoire et ne touche pas à la vraie partie.
 - `--bench` : lancer seul et répéter. Une moyenne de 16,67 ms signifie que le compositeur a bridé la cadence, pas que le jeu est lent.
 - Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
 - Raccourcis de debug visés : téléportation, invincibilité, munitions, forcer une phase du monstre, changer de palette, afficher navigation et collisions.

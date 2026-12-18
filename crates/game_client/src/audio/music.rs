@@ -5,7 +5,11 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
 use bevy_kira_audio::prelude::*;
-use game_core::{AppState, data::RonAssetPlugin, monster::MonsterPhase};
+use game_core::{
+    AppState,
+    data::RonAssetPlugin,
+    monster::{Encounter, MonsterPhase, Mood},
+};
 use serde::Deserialize;
 
 use super::Ambience;
@@ -71,6 +75,8 @@ pub struct MusicTuning {
     omen: Cue,
     arrival: Cue,
     rampage: Cue,
+    shelter: Cue,
+    opening: Cue,
     retreat: Cue,
 }
 
@@ -98,8 +104,10 @@ impl Mix {
 }
 
 impl MusicTuning {
-    fn cue(&self, phase: MonsterPhase) -> &Cue {
+    fn cue(&self, (phase, mood): Moment) -> &Cue {
         match phase {
+            MonsterPhase::Rampage if mood == Mood::Shelter => &self.shelter,
+            MonsterPhase::Rampage if mood == Mood::Opening => &self.opening,
             MonsterPhase::Dormant => &self.dormant,
             MonsterPhase::Omen => &self.omen,
             MonsterPhase::Arrival => &self.arrival,
@@ -121,13 +129,16 @@ impl MusicTuning {
     }
 }
 
+/// Phase du monstre, puis situation du joueur dans cette phase.
+type Moment = (MonsterPhase, Mood);
+
 /// Ce qui joue en ce moment.
 #[derive(Resource, Default)]
 struct Score {
     /// Vide quand la musique est arrêtée.
     stems: Vec<Handle<AudioInstance>>,
     /// Phase dont le mixage est en place. Elle suit `MonsterPhase`, parfois une mesure plus tard.
-    mixed: MonsterPhase,
+    mixed: Moment,
     bar: u32,
     aligned: bool,
     /// Retards mesurés sur la première piste, et nombre d'images où ils n'ont pas changé.
@@ -159,6 +170,7 @@ fn positions(
 
 fn conduct(
     phase: Res<MonsterPhase>,
+    encounter: Res<Encounter>,
     tuning: Res<MusicTuning>,
     assets: Res<MusicAssets>,
     music: Res<AudioChannel<Music>>,
@@ -171,13 +183,16 @@ fn conduct(
     let bar = heard.map(|heard| tuning.bar_at(heard[0]));
     let on_downbeat = bar.is_some_and(|bar| bar != score.bar);
     score.bar = bar.unwrap_or_default();
-    if *phase == score.mixed {
+    let moment = (*phase, encounter.mood);
+    if moment == score.mixed {
         return;
     }
 
-    let cue = tuning.cue(*phase);
+    let cue = tuning.cue(moment);
     let fade = tween(cue.fade);
+    let same_phase = score.mixed.0 == *phase;
     match *phase {
+        _ if same_phase && *phase != MonsterPhase::Rampage => {}
         MonsterPhase::Dormant => {
             music.stop().fade_out(fade);
             *score = Score::default();
@@ -198,7 +213,7 @@ fn conduct(
             }
         }
     }
-    score.mixed = *phase;
+    score.mixed = moment;
     if let Some(mut instance) = ambience.and_then(|ambience| instances.get_mut(&ambience.0)) {
         instance.set_decibels(cue.ambience, fade);
     }
@@ -294,10 +309,10 @@ mod tests {
     #[test]
     fn only_the_monster_brings_the_beat() {
         let tuning = tuning();
-        let drums = |phase| tuning.cue(phase).mix.drums > SILENCE;
+        let drums = |phase| tuning.cue((phase, Mood::Chase)).mix.drums > SILENCE;
         assert!(!drums(MonsterPhase::Omen) && !drums(MonsterPhase::Retreat));
         assert!(drums(MonsterPhase::Arrival) && drums(MonsterPhase::Rampage));
-        let calm = &tuning.cue(MonsterPhase::Dormant).mix;
+        let calm = &tuning.cue((MonsterPhase::Dormant, Mood::Chase)).mix;
         assert!(calm.levels().iter().all(|level| *level <= SILENCE));
     }
 }

@@ -7,6 +7,7 @@ use game_core::{
     interaction::{Chest, Container, Focus, Interacted, Outcome, Pickup},
     inventory::{Inventory, ItemUsed},
     level::Door,
+    monster::{GiantStruck, is_giant},
     player::{Condition, PlayerId, PlayerIntent, PlayerTuning, Vitals},
     save::{SaveDone, SaveOutcome},
 };
@@ -272,11 +273,18 @@ fn update_hit_mark(
     time: Res<Time>,
     players: Query<&PlayerId, With<LocalPlayer>>,
     mut hits: MessageReader<DamageDealt>,
+    mut giant: MessageReader<GiantStruck>,
     mut marks: Query<(&mut HitMark, &mut Visibility)>,
 ) {
     let landed = hits
         .read()
+        .filter(|hit| !is_giant(hit.target))
         .any(|hit| players.iter().any(|player| *player == hit.by));
+    // Une balle qui ricoche sur le monstre ne doit surtout pas passer pour un coup au but.
+    let wounded = giant
+        .read()
+        .any(|hit| hit.kept > 0.0 && players.iter().any(|player| Some(*player) == hit.by));
+    let landed = landed || wounded;
     for (mut mark, mut visibility) in &mut marks {
         mark.0 = if landed {
             0.12

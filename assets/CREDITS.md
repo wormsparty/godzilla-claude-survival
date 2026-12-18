@@ -18,7 +18,7 @@ Licences vérifiées le 2026-12-18 sur les pages des packs et dans les fichiers 
 | Fichier | Généré par |
 |---|---|
 | `models/pistol.glb` | `tools/blender/pistol.py` |
-| `audio/*.ogg`, sauf `pistol_*` et `shotgun_*` | `tools/audio/sfx.py`, `tools/audio/survival.py` et `tools/audio/music.py` (`music_*`), par synthèse, sans échantillon externe |
+| `audio/*.ogg`, sauf `pistol_*` et `shotgun_*` | `tools/audio/sfx.py`, `tools/audio/survival.py`, `tools/audio/monster.py` et `tools/audio/music.py` (`music_*`), par synthèse, sans échantillon externe |
 | Hachures et ciel | code de `game_client/src/render` |
 
 ## Régénérer Inès

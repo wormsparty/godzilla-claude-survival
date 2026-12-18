@@ -8,7 +8,7 @@ use game_core::{GameCorePlugin, monster::MonsterPhase};
 
 const USAGE: &str = "\
 Options :
-  --scene <hospital|test|style>  ouvre directement une scène
+  --scene <hospital|street|test|style>  ouvre directement une scène
   --seed <n>                 graine de la simulation
   --threads <n>              nombre maximal de fils d'exécution
   --screenshot <fichier>     enregistre une capture puis quitte

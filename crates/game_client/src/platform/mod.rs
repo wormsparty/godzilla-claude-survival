@@ -47,8 +47,12 @@ impl SaveStorage for FileStorage {
     }
 }
 
-/// Sauvegarde sur disque. Le web garde la mémoire vive jusqu'à M9.
-pub fn save_slot() -> SaveSlot {
+/// Sauvegarde sur disque. Le web garde la mémoire vive jusqu'à M9, comme une scène ouverte
+/// directement : un essai ne doit pas écraser la vraie partie.
+pub fn save_slot(trial: bool) -> SaveSlot {
+    if trial {
+        return SaveSlot::default();
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(storage) = FileStorage::in_user_folder() {
         return SaveSlot::new(storage);

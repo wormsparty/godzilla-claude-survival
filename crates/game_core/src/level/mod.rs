@@ -1,10 +1,14 @@
 //! Niveaux décrits par des données : murs, portes, meubles, objets, ennemis, salles sûres.
 
+pub mod blocks;
+
 use std::f32::consts::FRAC_PI_2;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+
+pub use blocks::{Block, BlockBroken, BlockKind, BlockSpec};
 
 use crate::{
     AppState, NetId,
@@ -12,6 +16,7 @@ use crate::{
     enemies::{self, EnemyKind},
     interaction::{Chest, Container, Interactable, NetIds, Pickup},
     inventory::{ItemKind, Stack, Stash},
+    monster::{Encounter, EncounterSpec},
     navigation::{self, Navigation},
     player::{PlayerId, Vitals},
 };
@@ -22,6 +27,7 @@ impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(RonAssetPlugin::<LevelData>::new("level.ron"))
             .add_message::<LevelCompleted>()
+            .add_message::<BlockBroken>()
             .add_systems(
                 OnEnter(AppState::InGame),
                 populate
@@ -59,6 +65,8 @@ pub enum GameLayer {
     Player,
     /// Ennemis et cibles.
     Hostile,
+    /// Limites invisibles d'un lieu en plein air : elles arrêtent les corps, pas les balles.
+    Bounds,
 }
 
 const WALL_THICKNESS: f32 = 0.2;
@@ -111,11 +119,20 @@ impl Placement {
 #[derive(Asset, TypePath, Resource, Clone, Debug, Deserialize)]
 pub struct LevelData {
     pub name: String,
+    /// Niveau suivant. Absent : la sortie termine la partie.
+    #[serde(default)]
+    pub next: Option<String>,
+    /// Faux en plein air : ni plafond, ni étage au-dessus de la rue.
+    #[serde(default = "yes")]
+    pub roof: bool,
     pub bounds: Area,
     pub height: f32,
     pub start: Placement,
     pub exit: Area,
     pub safe_rooms: Vec<Area>,
+    /// La partie s'enregistre au premier passage dans chacune de ces zones.
+    #[serde(default)]
+    pub checkpoints: Vec<Area>,
     /// Segments alignés sur un axe, percés par les ouvertures posées dessus.
     pub walls: Vec<(Vec2, Vec2)>,
     pub doors: Vec<DoorSpec>,
@@ -123,11 +140,24 @@ pub struct LevelData {
     pub passages: Vec<(Vec2, f32)>,
     pub windows: Vec<(Vec2, f32)>,
     pub props: Vec<PropSpec>,
+    /// Grands volumes : immeubles, véhicules, abris.
+    #[serde(default)]
+    pub blocks: Vec<BlockSpec>,
     pub lamps: Vec<LampSpec>,
     pub chests: Vec<Placement>,
     pub items: Vec<ItemSpot>,
     pub containers: Vec<ContainerSpec>,
     pub enemies: Vec<EnemySpot>,
+    /// Trous où les ennemis ordinaires se cachent quand le monstre approche.
+    #[serde(default)]
+    pub burrows: Vec<Vec2>,
+    /// Apparition scriptée du monstre.
+    #[serde(default)]
+    pub encounter: Option<EncounterSpec>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -296,6 +326,7 @@ impl LevelData {
             });
         let mut shapes = self.wall_shapes();
         shapes.extend(self.prop_shapes());
+        shapes.extend(self.blocks.iter().map(BlockSpec::shape));
         shapes.extend(furniture);
         shapes
     }
@@ -315,7 +346,7 @@ impl LevelData {
     }
 
     /// Orientation de la porte posée sur ce point : 0 si son mur suit X, un quart de tour sinon.
-    fn wall_yaw(&self, at: Vec2) -> f32 {
+    pub fn wall_yaw(&self, at: Vec2) -> f32 {
         let along_x = self.walls.iter().any(|(a, b)| {
             (a.y - b.y).abs() < 0.01
                 && (a.y - at.y).abs() < 0.05
@@ -382,6 +413,7 @@ const DOORS: u32 = 1;
 const ITEMS: u32 = 2;
 const CONTAINERS: u32 = 3;
 const CHESTS: u32 = 4;
+const BLOCKS: u32 = 5;
 const ENEMIES: u32 = 6;
 
 pub fn enemy_id(index: usize) -> NetId {
@@ -402,7 +434,12 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
         solid(&mut commands, shape);
     }
     let (middle, extent) = (level.bounds.center(), level.bounds.1 - level.bounds.0);
-    for y in [-0.5, level.height + 0.5] {
+    let slabs: &[f32] = if level.roof {
+        &[-0.5, level.height + 0.5]
+    } else {
+        &[-0.5]
+    };
+    for y in slabs.iter().copied() {
         solid(
             &mut commands,
             Shape {
@@ -422,6 +459,28 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
                 yaw: turn,
             },
         );
+    }
+
+    if !level.roof {
+        const TALL: f32 = 6.0;
+        for (side, size) in [
+            (Vec2::X, Vec3::new(1.0, TALL, extent.y)),
+            (Vec2::Y, Vec3::new(extent.x, TALL, 1.0)),
+        ] {
+            for sign in [-1.0, 1.0] {
+                let at = middle + side * sign * (extent / 2.0 + 0.5);
+                commands.spawn((
+                    RigidBody::Static,
+                    Collider::cuboid(size.x, size.y, size.z),
+                    CollisionLayers::new(GameLayer::Bounds, LayerMask::ALL),
+                    Transform::from_xyz(at.x, TALL / 2.0, at.y),
+                    DespawnOnExit(AppState::InGame),
+                ));
+            }
+        }
+    }
+    for (index, spec) in level.blocks.iter().enumerate() {
+        blocks::spawn(&mut commands, level_id(BLOCKS, index), spec);
     }
 
     let mut doors = Vec::new();
@@ -541,15 +600,18 @@ fn sync_doors(mut commands: Commands, doors: Query<(Entity, &Door), Changed<Door
     }
 }
 
+/// Avec un monstre scripté, la sortie n'ouvre qu'une fois le calme revenu.
 fn reach_exit(
     level: Res<LevelData>,
+    encounter: Res<Encounter>,
     players: Query<(&Transform, &Vitals), With<PlayerId>>,
     mut done: MessageWriter<LevelCompleted>,
-    mut next: ResMut<NextState<AppState>>,
 ) {
+    if level.encounter.is_some() && !encounter.is_over() {
+        return;
+    }
     let mut alive = players.iter().filter(|(_, v)| !v.is_dead()).peekable();
     if alive.peek().is_some() && alive.all(|(t, _)| level.exit.contains(t.translation.xz())) {
         done.write(LevelCompleted);
-        next.set(AppState::Ending);
     }
 }

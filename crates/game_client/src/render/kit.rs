@@ -71,7 +71,11 @@ impl InkBatch {
     const SECTOR: f32 = 8.0;
 
     pub fn add(&mut self, ink: &MeshMaterial3d<InkMaterial>, size: Vec3, at: Transform) {
-        let mesh = Cuboid::from_size(size).mesh().build().transformed_by(at);
+        self.add_mesh(ink, Cuboid::from_size(size).mesh().build(), at);
+    }
+
+    pub fn add_mesh(&mut self, ink: &MeshMaterial3d<InkMaterial>, mesh: Mesh, at: Transform) {
+        let mesh = mesh.transformed_by(at);
         let sector = (at.translation.xz() / Self::SECTOR).floor().as_ivec2();
         match self.0.entry((ink.0.id(), sector)) {
             Entry::Vacant(entry) => {

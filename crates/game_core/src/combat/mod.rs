@@ -13,6 +13,7 @@ use crate::{
     enemies::{Brain, Enemy, EnemyState, Noise},
     inventory::{Inventory, ItemKind},
     level::GameLayer,
+    monster::GiantPart,
     player::{Dodge, Momentum, PlayerId, PlayerIntent, PlayerSystems, PlayerTuning, Vitals},
     rng::GameRng,
 };
@@ -340,7 +341,8 @@ fn fire(
     tuning: Res<PlayerTuning>,
     catalog: Res<WeaponCatalog>,
     space: SpatialQuery,
-    targets: Query<&NetId>,
+    // Une porte ou une carcasse a un identifiant, mais reste un décor.
+    targets: Query<&NetId, Or<(With<Health>, With<GiantPart>)>>,
     mut rng: ResMut<GameRng>,
     mut players: Query<(
         Entity,

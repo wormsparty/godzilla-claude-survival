@@ -11,6 +11,7 @@ pub mod dev;
 pub mod input;
 pub mod level;
 pub mod loading;
+pub mod monster;
 pub mod platform;
 pub mod render;
 pub mod ui;
@@ -19,7 +20,11 @@ pub struct GameClientPlugin;
 
 impl Plugin for GameClientPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(platform::save_slot())
+        let trial = app
+            .world()
+            .get_resource::<dev::LaunchOptions>()
+            .is_some_and(|options| options.scene.is_some());
+        app.insert_resource(platform::save_slot(trial))
             .add_plugins((
                 loading::LoadingPlugin,
                 render::InkRenderPlugin,
@@ -29,6 +34,7 @@ impl Plugin for GameClientPlugin {
                 input::ClientInputPlugin,
                 level::ClientLevelPlugin,
                 creatures::CreaturesPlugin,
+                monster::GiantPlugin,
                 ui::ClientUiPlugin,
                 dev::DevPlugin,
             ))

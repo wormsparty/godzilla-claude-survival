@@ -1,0 +1,58 @@
+// Ressac : cycle d'une apparition, attaques, blessures. Mètres, secondes.
+(
+    health: (max: 10000.0, per_appearance: 500.0, before_finale: 2000.0),
+    // Durée du présage : au moins la première, puis jusqu'à ce qu'un joueur soit bien placé.
+    omen: (10.0, 18.0),
+    arrival: 5.0,
+    rampage: 150.0,
+    retreat: 11.0,
+    // Temps passé à l'abri avant qu'il perde la trace du dernier joueur.
+    lose_track: 1.5,
+    body: (
+        // Il sort de l'eau depuis cette profondeur, puis garde les pattes immergées.
+        hidden_depth: 62.0,
+        wading_depth: 4.0,
+        rise_seconds: 3.4,
+        walk_speed: 1.1,
+        step_seconds: 2.3,
+        // Il se tient de trois quarts (degrés) : de face, sa silhouette ne se lit pas.
+        turned: -38.0,
+    ),
+    // Les premières attaques s'enchaînent dans cet ordre, pour les apprendre une à une.
+    opening: [Hurl, Blast, Slam],
+    // Répit entre deux attaques.
+    rest: (1.6, 2.8),
+    attacks: {
+        // Il lance des débris : courir. `windup` va jusqu'au premier impact.
+        Hurl: (
+            range: (0.0, 140.0), weight: 1.0,
+            windup: 3.1, warning: 1.6, strikes: 3, interval: 0.85,
+            radius: 3.4, damage: 30.0, crush: 2.0,
+            hold: 0.6, recover: 1.0, gills: false,
+        ),
+        // Il baisse la tête et souffle toute la rue : s'abriter derrière du solide.
+        Blast: (
+            range: (0.0, 140.0), weight: 0.9,
+            windup: 3.4, warning: 3.4, strikes: 1, interval: 1.6,
+            radius: 0.0, damage: 42.0, crush: 0.0,
+            hold: 4.2, recover: 1.2, gills: true,
+        ),
+        // Il abat une main, qui reste plantée : s'écarter, puis tirer.
+        Slam: (
+            range: (0.0, 50.0), weight: 1.3,
+            windup: 2.7, warning: 1.5, strikes: 1, interval: 0.0,
+            radius: 4.8, damage: 60.0, crush: 4.2,
+            hold: 3.0, recover: 1.3, gills: true,
+        ),
+    },
+    // Temps d'exposition au souffle avant d'être blessée.
+    blast_tolerance: 0.25,
+    gills: (multiplier: 1.4),
+    tanker: (
+        health: 45.0,
+        // Rayon et dégâts pour les joueurs, puis distance d'une main et dégâts pour Ressac.
+        radius: 9.0, damage: 70.0,
+        hand_distance: 11.0, wound: 300.0,
+        reeling: 4.5,
+    ),
+)
