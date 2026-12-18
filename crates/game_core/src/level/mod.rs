@@ -13,10 +13,11 @@ pub use blocks::{Block, BlockBroken, BlockKind, BlockSpec};
 use crate::{
     AppState, NetId,
     data::RonAssetPlugin,
+    director::{Director, Zone},
     enemies::{self, EnemyKind},
-    interaction::{Chest, Container, Interactable, NetIds, Pickup},
-    inventory::{ItemKind, Stack, Stash},
-    monster::{Encounter, EncounterSpec},
+    interaction::{Container, Interactable, NetIds, Pickup},
+    inventory::{ItemKind, Stack},
+    monster::{Encounter, EncounterSpec, MonsterPhase},
     navigation::{self, Navigation},
     player::{PlayerId, Vitals},
 };
@@ -144,7 +145,6 @@ pub struct LevelData {
     #[serde(default)]
     pub blocks: Vec<BlockSpec>,
     pub lamps: Vec<LampSpec>,
-    pub chests: Vec<Placement>,
     pub items: Vec<ItemSpot>,
     pub containers: Vec<ContainerSpec>,
     pub enemies: Vec<EnemySpot>,
@@ -154,6 +154,12 @@ pub struct LevelData {
     /// Apparition scriptée du monstre.
     #[serde(default)]
     pub encounter: Option<EncounterSpec>,
+    /// Ce que le directeur peut y faire.
+    #[serde(default)]
+    pub director: Option<Zone>,
+    /// En plein air, la mer reprend au-delà de ce point, au sud. Elle borde toujours le nord.
+    #[serde(default)]
+    pub south_shore: Option<f32>,
 }
 
 fn yes() -> bool {
@@ -318,7 +324,6 @@ impl LevelData {
             .containers
             .iter()
             .map(|c| (&c.place, Container::SIZE))
-            .chain(self.chests.iter().map(|c| (c, Chest::SIZE)))
             .map(|(place, size)| Shape {
                 center: Vec3::new(place.at.x, size.y / 2.0, place.at.y),
                 size,
@@ -412,7 +417,6 @@ pub fn level_id(category: u32, index: usize) -> NetId {
 const DOORS: u32 = 1;
 const ITEMS: u32 = 2;
 const CONTAINERS: u32 = 3;
-const CHESTS: u32 = 4;
 const BLOCKS: u32 = 5;
 const ENEMIES: u32 = 6;
 
@@ -538,13 +542,6 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
             furniture(&spec.place, Container::SIZE),
         ));
     }
-    for (index, place) in level.chests.iter().enumerate() {
-        commands.spawn((
-            Chest,
-            level_id(CHESTS, index),
-            furniture(place, Chest::SIZE),
-        ));
-    }
     let mut waiting = Vec::new();
     for (index, spot) in level.enemies.iter().enumerate() {
         if spot.after.is_some() {
@@ -558,7 +555,6 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
     }
     commands.insert_resource(Reinforcements(waiting));
     commands.insert_resource(Navigation::new(&level, doors.iter().map(|(t, d)| (t, d))));
-    commands.insert_resource(Stash::default());
     commands.insert_resource(NetIds::default());
 }
 
@@ -600,14 +596,19 @@ fn sync_doors(mut commands: Commands, doors: Query<(Entity, &Door), Changed<Door
     }
 }
 
-/// Avec un monstre scripté, la sortie n'ouvre qu'une fois le calme revenu.
+/// La sortie n'ouvre qu'une fois passées les apparitions obligatoires, et le calme revenu.
 fn reach_exit(
     level: Res<LevelData>,
     encounter: Res<Encounter>,
+    director: Res<Director>,
+    phase: Res<MonsterPhase>,
     players: Query<(&Transform, &Vitals), With<PlayerId>>,
     mut done: MessageWriter<LevelCompleted>,
 ) {
-    if level.encounter.is_some() && !encounter.is_over() {
+    let scripted = level.encounter.is_some() && !encounter.is_over();
+    let owed = level.director.as_ref().is_some_and(|z| director.owes(z));
+    let present = *phase != MonsterPhase::Dormant && !encounter.is_hoax();
+    if scripted || owed || present {
         return;
     }
     let mut alive = players.iter().filter(|(_, v)| !v.is_dead()).peekable();

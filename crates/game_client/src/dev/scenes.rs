@@ -92,7 +92,7 @@ fn spawn_scene(
             )
         }
         unknown => {
-            error!("scène inconnue : {unknown} (choix : hospital, street, test, style)");
+            error!("scène inconnue : {unknown} (choix : hospital, street, avenue, test, style)");
             Some(Transform::from_xyz(0.0, 2.0, 5.0))
         }
     };

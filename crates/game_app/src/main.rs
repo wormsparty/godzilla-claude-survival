@@ -16,12 +16,13 @@ use game_core::{GameCorePlugin, monster::MonsterPhase};
 
 const USAGE: &str = "\
 Options :
-  --scene <hospital|street|test|style>  ouvre directement une scène
+  --scene <hospital|street|avenue|test|style>  ouvre directement une scène
   --seed <n>                 graine de la simulation
   --threads <n>              nombre maximal de fils d'exécution
   --screenshot <fichier>     enregistre une capture puis quitte
   --bench <images>           mesure le temps par image puis quitte
   --phase <omen|arrival|rampage|retreat>
+  --skip <secondes>          avance l'horloge du directeur
   --cycle <secondes>         passe à la phase suivante du monstre à cet intervalle
   --blend <0..1>             fige le mélange de palettes
   --camera-offset <x,y,z>    décale la caméra de la scène
@@ -116,6 +117,7 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
             "--bench" => launch.bench = Some(number(&name, &value)?),
             "--blend" => launch.blend = Some(number(&name, &value)?),
             "--cycle" => launch.cycle = Some(number::<f32>(&name, &value)?.max(0.1)),
+            "--skip" => launch.skip = number::<f32>(&name, &value)?.max(0.0),
             "--phase" => {
                 launch.phase = Some(match value.as_str() {
                     "omen" => MonsterPhase::Omen,

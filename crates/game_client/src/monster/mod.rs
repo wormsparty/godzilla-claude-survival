@@ -5,7 +5,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use bevy::{light::NotShadowCaster, prelude::*};
 use game_core::{
     AppState,
-    level::{BlockBroken, BlockKind},
+    level::{BlockBroken, BlockKind, LevelData},
     monster::{
         AttackKind, Encounter, Exploded, GiantStep, GiantStruck, MonsterPhase, MonsterTuning,
         StrikeLanded,
@@ -121,6 +121,7 @@ fn omen(
     phase: Res<MonsterPhase>,
     encounter: Res<Encounter>,
     time: Res<Time>,
+    level: Option<Res<LevelData>>,
     mut kit: InkKit,
     cameras: Query<&GlobalTransform, With<InkCamera>>,
     mut tremors: MessageWriter<Tremor>,
@@ -135,6 +136,9 @@ fn omen(
     else {
         return;
     };
+    // À l'intérieur, la poussière se détache du plafond.
+    let ceiling = level.filter(|level| level.roof).map(|level| level.height);
+    let (height, thickness) = ceiling.map_or((8.5, 3.0), |top| (top - 0.1, 0.1));
     let (now, before) = (encounter.elapsed, encounter.elapsed - time.delta_secs());
     for (index, at) in TIMES.iter().enumerate() {
         if !(before < *at && now >= *at) {
@@ -154,8 +158,8 @@ fn omen(
             &cube,
             index as f32 * 7.0,
             Burst {
-                at: ahead.with_y(8.5),
-                spread: Vec3::new(17.0, 3.0, 22.0),
+                at: ahead.with_y(height),
+                spread: Vec3::new(17.0, thickness, 22.0),
                 count: 26 + 8 * index,
                 size: 0.09,
                 speed: 0.25,

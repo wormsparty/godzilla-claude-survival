@@ -1,0 +1,33 @@
+// Directeur : quand Ressac apparaît hors des moments scriptés. Secondes.
+(
+    // Écart entre deux évaluations.
+    period: 5.0,
+    // Une fois l'apparition due, écart entre deux tentatives.
+    retry: 1.0,
+    appearance: (
+        // Répit minimal depuis le départ de Ressac.
+        gap: 240.0,
+        // Chance par évaluation : juste après le répit, puis au bout de `ramp`.
+        first: 0.03, peak: 0.3, ramp: 300.0,
+    ),
+    false_omen: (
+        // Au plus par partie.
+        most: 2,
+        // Calme minimal depuis la dernière alerte, vraie ou fausse.
+        gap: 180.0,
+        chance: 0.015,
+        // Silence après un faux présage, avant toute apparition tirée au sort.
+        hush: 45.0,
+        seconds: 11.0,
+    ),
+    // Coefficients de la chance quand tout va mal : tension au plus haut, blessée, sans munitions.
+    mercy: (tension: 0.25, health: 0.5, ammunition: 0.6),
+    // Balles de pistolet jugées confortables. Une cartouche en vaut quatre.
+    enough_ammunition: 24.0,
+    tension: (
+        // Par point de santé perdu, par tir, par seconde de traque.
+        hurt: 0.012, shot: 0.04, hunted: 0.06,
+        // Temps pour que la tension retombe aux deux tiers.
+        relief: 40.0,
+    ),
+)

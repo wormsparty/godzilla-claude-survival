@@ -45,7 +45,6 @@ pub enum Overlay {
     #[default]
     Closed,
     Inventory,
-    Chest,
     Pause,
 }
 
@@ -55,7 +54,7 @@ impl Overlay {
     }
 
     fn shows_bag(self) -> bool {
-        matches!(self, Self::Inventory | Self::Chest)
+        self == Self::Inventory
     }
 }
 
@@ -102,6 +101,7 @@ pub fn item_key(item: ItemKind) -> &'static str {
         ItemKind::PharmacyKey => "item.pharmacy_key",
         ItemKind::StairsBadge => "item.stairs_badge",
         ItemKind::StationKey => "item.station_key",
+        ItemKind::MetroKey => "item.metro_key",
     }
 }
 

@@ -19,11 +19,12 @@
         PharmacyKey: (stack: 1),
         StairsBadge: (stack: 1),
         StationKey: (stack: 1),
+        MetroKey: (stack: 1),
     },
     // `stack` absent : conteneur vide.
     loot: {
         "ward": [
-            (stack: Some((item: PistolAmmo, count: 2)), weight: 1.0),
+            (stack: Some((item: PistolAmmo, count: 3)), weight: 1.0),
             (stack: Some((item: Bandage)), weight: 0.7),
             (stack: None, weight: 0.8),
         ],

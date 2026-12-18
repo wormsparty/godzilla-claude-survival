@@ -66,14 +66,6 @@ impl Container {
     pub const SIZE: Vec3 = Vec3::new(0.7, 1.0, 0.5);
 }
 
-#[derive(Component, Clone, Copy, Debug)]
-#[require(Interactable)]
-pub struct Chest;
-
-impl Chest {
-    pub const SIZE: Vec3 = Vec3::new(1.2, 0.7, 0.6);
-}
-
 /// Objet que ce joueur toucherait en appuyant sur « interagir ».
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Focus(pub Option<Entity>);
@@ -91,7 +83,6 @@ pub enum Outcome {
     /// Verrou posé de l'autre côté.
     Bolted,
     Unbolted,
-    ChestOpened,
 }
 
 #[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
@@ -175,7 +166,6 @@ fn interact(
     mut pickups: Query<&mut Pickup>,
     mut containers: Query<&mut Container>,
     mut doors: Query<&mut Door>,
-    chests: Query<(), With<Chest>>,
     bodies: Query<&Position, Or<(With<Enemy>, With<PlayerId>)>>,
     mut done: MessageWriter<Interacted>,
     mut noises: MessageWriter<Noise>,
@@ -269,8 +259,6 @@ fn interact(
                     }
                 }
             }
-        } else if chests.contains(target) {
-            Outcome::ChestOpened
         } else {
             continue;
         };

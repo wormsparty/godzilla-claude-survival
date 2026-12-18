@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use game_core::{
     AppState,
     combat::{Aim, DamageDealt, Health, PlayerHurt, Weapon, WeaponCatalog},
-    interaction::{Chest, Container, Focus, Interacted, Outcome, Pickup},
+    interaction::{Container, Focus, Interacted, Outcome, Pickup},
     inventory::{Inventory, ItemUsed},
     level::Door,
     monster::{GiantStruck, is_giant},
@@ -302,7 +302,6 @@ fn update_prompt(
     pickups: Query<&Pickup>,
     doors: Query<&Door>,
     containers: Query<(), With<Container>>,
-    chests: Query<(), With<Chest>>,
     mut prompts: Query<(&mut Text, &mut Visibility), With<Prompt>>,
 ) {
     let target = players
@@ -321,8 +320,6 @@ fn update_prompt(
             texts.get(if door.open { "hud.close" } else { "hud.open" })
         } else if containers.contains(target) {
             texts.get("hud.search")
-        } else if chests.contains(target) {
-            texts.get("hud.chest")
         } else {
             return None;
         })
@@ -360,7 +357,7 @@ fn say(
             Outcome::Locked(key) => Some(texts.with("say.locked", &name(key))),
             Outcome::Bolted => Some(texts.get("say.bolted")),
             Outcome::Unbolted => Some(texts.get("say.unbolted")),
-            Outcome::DoorOpened | Outcome::DoorClosed | Outcome::ChestOpened => continue,
+            Outcome::DoorOpened | Outcome::DoorClosed => continue,
         };
     }
     for done in saves.read().filter(|done| local(&done.player)) {

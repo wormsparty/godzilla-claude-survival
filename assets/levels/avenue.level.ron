@@ -1,0 +1,150 @@
+// Avenue du port, en plein air, sur une langue de terre : la mer la borde au nord et au sud.
+// Niveau provisoire, où le directeur choisit quand et d'où vient Ressac.
+//
+//   z -88  mer ~~~~~~~~~~~~~~~~~~~~~~~~
+//   z -65  métro (ouest, fermé à clé) : sortie, et seul abri
+//   z -41  ruelle (est) : départ
+//   z  20  capitainerie (est) : la clé du métro
+//   z  46  mer ~~~~~~~~~~~~~~~~~~~~~~~~
+(
+    name: "avenue",
+    bounds: ((-13.0, -74.0), (13.0, 30.0)),
+    south_shore: Some(46.0),
+    height: 3.2,
+    roof: false,
+    start: (at: (11.2, -41.0), yaw: 90.0),
+    exit: ((-8.4, -68.0), (-4.0, -62.2)),
+    safe_rooms: [],
+    checkpoints: [((8.5, -43.0), (13.0, -39.0))],
+    walls: [
+        // Métro
+        ((-8.8, -68.4), (-3.6, -68.4)),
+        ((-8.8, -61.8), (-3.6, -61.8)),
+        ((-8.8, -68.4), (-8.8, -61.8)),
+        ((-3.6, -68.4), (-3.6, -61.8)),
+        // Capitainerie
+        ((5.2, 18.0), (8.8, 18.0)),
+        ((5.2, 21.8), (8.8, 21.8)),
+        ((8.8, 18.0), (8.8, 21.8)),
+        ((5.2, 18.0), (5.2, 21.8)),
+    ],
+    doors: [
+        (at: (-3.6, -65.0), lock: Key(MetroKey)),
+    ],
+    passages: [((6.8, 18.0), 1.4)],
+    windows: [((-3.6, -67.2), 1.4), ((-6.2, -68.4), 2.4), ((5.2, 20.0), 1.6)],
+    props: [
+        (kind: Counter, at: (7.9, 21.0), size: (1.4, 1.0, 0.8)),
+        (kind: Chair, at: (6.2, 20.9), size: (0.5, 0.9, 0.5), yaw: 30.0),
+    ],
+    blocks: [
+        // Façades, percées de ruelles.
+        (kind: Building, at: (-15.0, -67.0), size: (12.0, 12.0, 15.0)),
+        (kind: Building, at: (-15.0, -46.5), size: (12.0, 18.0, 22.0)),
+        (kind: Building, at: (-15.0, -23.5), size: (12.0, 11.0, 18.0)),
+        (kind: Building, at: (-15.0, -3.0), size: (12.0, 14.5, 17.0)),
+        (kind: Building, at: (-15.0, 19.5), size: (12.0, 11.0, 22.0)),
+        (kind: Building, at: (15.0, -69.0), size: (12.0, 14.5, 13.0)),
+        (kind: Building, at: (15.0, -51.0), size: (12.0, 11.0, 17.0)),
+        (kind: Building, at: (15.0, -31.0), size: (12.0, 18.0, 17.0)),
+        (kind: Building, at: (15.0, -7.0), size: (12.0, 12.0, 25.0)),
+        (kind: Building, at: (15.0, 19.5), size: (12.0, 14.5, 22.0)),
+        // Fonds des ruelles.
+        (kind: Building, at: (-16.0, -58.5), size: (5.0, 9.5, 4.0)),
+        (kind: Building, at: (-16.0, -34.0), size: (5.0, 8.0, 4.0)),
+        (kind: Building, at: (-16.0, -13.0), size: (5.0, 9.0, 4.0)),
+        (kind: Building, at: (-16.0, 7.0), size: (5.0, 8.5, 4.0)),
+        (kind: Building, at: (16.0, -61.0), size: (5.0, 8.5, 4.0)),
+        (kind: Building, at: (16.0, -41.0), size: (5.0, 9.0, 4.0)),
+        (kind: Building, at: (16.0, -21.0), size: (5.0, 8.0, 4.0)),
+        (kind: Building, at: (16.0, 7.0), size: (5.0, 9.0, 4.0)),
+        // Fronts de mer, au nord et au sud. Un seul tombe : celui d'où il sort.
+        (kind: Building, at: (0.0, -81.0), size: (30.0, 18.0, 10.0), falls: true),
+        (kind: Building, at: (0.0, 37.0), size: (30.0, 21.0, 10.0), falls: true),
+        (kind: Slab, at: (-6.2, -65.1), size: (5.8, 0.3, 7.2), base: 3.2),
+        (kind: Slab, at: (7.0, 19.9), size: (4.2, 0.3, 4.4), base: 3.2),
+        // Abris solides, utiles des deux côtés.
+        (kind: Barrier, at: (0.8, -59.0), size: (4.2, 2.1, 0.7), yaw: -4.0),
+        (kind: Bus, at: (-3.2, -48.0), size: (9.0, 3.0, 2.5), yaw: 10.0),
+        (kind: Barrier, at: (4.2, -34.0), size: (4.6, 2.1, 0.7), yaw: 5.0),
+        (kind: Bus, at: (-3.6, -23.0), size: (9.0, 3.0, 2.5), yaw: -12.0),
+        (kind: Barrier, at: (3.9, -11.5), size: (4.4, 2.1, 0.7), yaw: -5.0),
+        (kind: Bus, at: (-2.8, 0.5), size: (9.0, 3.0, 2.5), yaw: 7.0),
+        (kind: Barrier, at: (3.2, 11.5), size: (4.4, 2.1, 0.7), yaw: 3.0),
+        // Voitures : un abri pour un souffle, pas pour deux.
+        (kind: Car, at: (5.8, -50.0), size: (1.8, 1.5, 4.3), yaw: 8.0),
+        (kind: Van, at: (-5.6, -37.0), size: (2.0, 2.2, 4.8), yaw: -6.0),
+        (kind: Car, at: (5.4, -26.0), size: (4.3, 1.5, 1.8), yaw: 24.0),
+        (kind: Car, at: (-5.8, -12.0), size: (1.8, 1.5, 4.3), yaw: 10.0),
+        (kind: Van, at: (5.6, -2.0), size: (2.0, 2.2, 4.8), yaw: 5.0),
+        (kind: Car, at: (0.2, 18.5), size: (4.3, 1.5, 1.8), yaw: -16.0),
+        // Une citerne à portée de sa main, à chaque bout.
+        (kind: Tanker, at: (5.2, -58.5), size: (2.6, 3.0, 8.0), yaw: -6.0),
+        (kind: Tanker, at: (-5.4, 13.0), size: (2.6, 3.0, 8.0), yaw: 8.0),
+        (kind: StreetLamp, at: (-6.9, -56.0), size: (0.2, 6.0, 0.2), yaw: 270.0),
+        (kind: StreetLamp, at: (7.0, -44.5), size: (0.2, 6.0, 0.2), yaw: 90.0),
+        (kind: StreetLamp, at: (-6.9, -30.0), size: (0.2, 6.0, 0.2), yaw: 270.0),
+        (kind: StreetLamp, at: (7.0, -16.0), size: (0.2, 6.0, 0.2), yaw: 90.0),
+        (kind: StreetLamp, at: (-6.9, 5.5), size: (0.2, 6.0, 0.2), yaw: 270.0),
+        (kind: StreetLamp, at: (7.0, 15.0), size: (0.2, 6.0, 0.2), yaw: 90.0),
+    ],
+    lamps: [
+        (at: (-6.2, -65.0), power: 0.9),
+        (at: (7.0, 19.9), power: 0.9),
+    ],
+    items: [
+        (stack: (item: PistolAmmo, count: 6), at: (-11.2, 0.0, -34.0)),
+        (stack: (item: Bandage), at: (11.4, 0.0, -21.0)),
+        (stack: (item: PistolAmmo, count: 6), at: (-11.4, 0.0, -13.0)),
+        (stack: (item: Shells, count: 2), at: (11.2, 0.0, 7.0)),
+        (stack: (item: MetroKey), at: (7.9, 1.0, 20.9)),
+        (stack: (item: PistolAmmo, count: 8), at: (-11.2, 0.0, 7.0)),
+        (stack: (item: Bandage), at: (6.2, 0.0, 19.3)),
+        (stack: (item: PistolAmmo, count: 6), at: (11.4, 0.0, -61.0)),
+    ],
+    containers: [],
+    enemies: [
+        (kind: Drowned, place: (at: (-1.0, -30.0), yaw: 60.0)),
+        (kind: Drowned, place: (at: (2.0, -17.0), yaw: 150.0)),
+        (kind: Crawler, place: (at: (-11.0, -11.6), yaw: 270.0)),
+        (kind: Drowned, place: (at: (1.5, 7.0), yaw: 20.0)),
+    ],
+    burrows: [(-12.0, -58.5), (-12.0, -34.0), (-12.0, -13.0), (-12.0, 7.0), (12.0, -21.0), (12.0, 7.0)],
+    director: Some((
+        rate: 1.0,
+        at_least: 1,
+        at_most: 1,
+        // La clé du métro en main, il ne peut plus se faire attendre.
+        called_by: Some(MetroKey),
+        false_omens: true,
+        scenarios: [
+            (
+                name: "north",
+                weight: 1.0,
+                place: (
+                    trigger: ((-13.0, -50.0), (13.0, 30.0)),
+                    reveal: [((-9.0, -46.0), (9.0, -26.0)), ((-9.0, -20.0), (9.0, -3.0))],
+                    emerges: (5.0, -113.0),
+                    advances: (3.0, -99.0),
+                    haven: ((-8.8, -68.4), (-3.6, -61.8)),
+                    ruins: Some(((-20.0, -90.0), (20.0, -74.0))),
+                ),
+                escapes: [(-2.4, -65.0), (6.8, 17.0)],
+            ),
+            (
+                name: "south",
+                weight: 1.0,
+                place: (
+                    trigger: ((-13.0, -35.0), (13.0, 30.0)),
+                    reveal: [((-9.0, -20.0), (9.0, -3.0)), ((-9.0, 3.0), (9.0, 17.0))],
+                    emerges: (-5.0, 69.0),
+                    advances: (-3.0, 55.0),
+                    haven: ((-8.8, -68.4), (-3.6, -61.8)),
+                    heading: 180.0,
+                    ruins: Some(((-20.0, 30.0), (20.0, 46.0))),
+                ),
+                escapes: [(-2.4, -65.0), (6.8, 17.0)],
+            ),
+        ],
+    )),
+)

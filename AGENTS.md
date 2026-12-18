@@ -1,6 +1,6 @@
 # AGENTS.md : jeu de survie / action avec monstre géant
 
-Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2, M3 et M4 réalisés, en attente de validation des sensations par l'utilisateur. Ne pas commencer M5 avant la validation de M4.** Cocher les jalons au fur et à mesure.
+Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2 à M5 réalisés, en attente de validation des sensations par l'utilisateur. M5 a été commencé avant la validation de M4, avec son accord du 2026-12-18. Ne pas commencer M6 sans lui avoir demandé.** Cocher les jalons au fur et à mesure.
 
 Les noms (héroïne, ville, monstre) et les valeurs chiffrées sont des points de départ. Les valeurs doivent vivre dans des fichiers de données, pas dans le code.
 
@@ -64,14 +64,14 @@ Toutes les touches sont réassignables. La caméra se resserre à la visée et �
 
 ### Ressources
 
-- Inventaire limité à **8 emplacements**, extensible à 12, plus un coffre partagé entre les salles sûres.
+- Inventaire limité à **8 emplacements**, extensible à 12. Pas de coffre : retiré à la demande de l'utilisateur le 2026-12-18.
 - Le chargeur et la réserve sont distincts. Le HUD n'affiche les munitions qu'en visant ou en rechargeant.
 - Santé en paliers (bon, blessé, critique), lisible sur la posture d'Inès. Pas de régénération.
 - Soins : petit bandage, trousse complète. Une seule recette de combinaison : 2 bandages = 1 trousse.
 - Armes : pistolet, fusil à pompe, pistolet de détresse (rare, étourdit et sert contre Ressac).
 - Pas de couteau ni d'attaque au corps à corps : retiré à la demande de l'utilisateur le 2026-12-18.
 - Tirer avec un chargeur vide lance le rechargement. Le clic à vide ne s'entend que s'il ne reste aucune munition.
-- Budget visé : assez de munitions pour tuer **environ 60 %** des ennemis. Les 40 % restants se contournent ou se fuient.
+- Budget visé : assez de munitions pour tuer **environ 60 %** des ennemis, en comptant 60 % de balles de pistolet au but. Les 40 % restants se contournent ou se fuient.
 - Ajustement discret : les conteneurs aléatoires peuvent favoriser ce qui manque, dans des bornes fixes. Les objets visibles posés dans le niveau ne changent jamais.
 
 ### Ennemis
@@ -315,7 +315,7 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 
 ### Monstre : décisions prises en M4
 
-- **Rue** : `street.level.ron` suit l'hôpital (champ `next`). Santé, sac, coffre et blessures de Ressac passent par la ressource `Passage`. L'entrée de la rue est un point de contrôle.
+- **Rue** : `street.level.ron` suit l'hôpital (champ `next`). Santé, sac, blessures de Ressac et mémoire du directeur passent par la ressource `Passage`. L'entrée de la rue est un point de contrôle.
 - **Simulation** : `monster/encounter.rs` mène le cycle et les attaques, `stance.rs` la posture, `wounds.rs` les plafonds et les marques. `game_client/src/monster` construit le corps à partir de `Stance` : changer un membre dans l'un oblige à changer l'autre.
 - **Trois attaques**, apprises dans l'ordre : gravats lancés (courir), souffle (s'abriter derrière du solide, une voiture ne sert qu'une fois), main abattue (s'écarter). Les branchies s'ouvrent pendant les deux dernières.
 - **Camion-citerne** : il blesse Ressac si une main est proche, qu'on tire dessus ou que la main l'écrase.
@@ -324,6 +324,17 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Fin** : il repart quand tous les joueurs vivants sont dans l'abri (`haven`), au plafond de dégâts ou après 150 s. La sortie n'agit qu'ensuite.
 - **Décor fragile** : `Block` a deux versions préparées, intacte et en carcasse (`level/outdoors.rs`).
 - **Secousses** : rotation de caméra seulement, réglées par `shake.intensity` dans `main.camera.ron`, 0 pour les supprimer.
+
+### Directeur : décisions prises en M5
+
+- **Décision pure** : `Director::decide` ne touche pas au monde, il reçoit une `Situation`. C'est ce qui permet de simuler 1 000 parties en 0,3 s (`tests/director.rs`). `monster/encounter.rs` garde tout le déroulé ; le directeur lui donne seulement un `Cue`.
+- **Zones** : le champ `director` d'un niveau déclare chance, nombre d'apparitions, faux présages, lieux à ne pas interrompre (`quiet`) et scénarios. Un scénario exige tous les joueurs vivants dans son `trigger` et un chemin à pied vers chacun de ses `escapes`.
+- **Garantie** : porter l'objet `called_by` rend l'apparition due. Elle passe alors outre le répit de 4 min, sinon un joueur rapide attendrait devant la sortie. Cet objet doit aussi ouvrir la sortie (test).
+- **Horloge** : elle n'avance qu'au calme. Les apparitions scriptées remettent aussi le répit à zéro.
+- **Faux présages** : au plus 2 par partie, et possibles dès l'hôpital.
+- **Orientation** : `heading` permet à Ressac de surgir d'un autre côté que le nord. Les gestes de `pose` sont décrits face au sud puis tournés. `ruins` limite les façades qu'il abat.
+- **Avenue** : `avenue.level.ron`, provisoire, suit la rue. Il y vient du nord ou du sud. Le métro et les rues hautes attendent M6 ; la simulation remplace les rues hautes par l'avenue sans garantie.
+- **Réglages** : `main.director.ron`.
 
 ### Règles pour la coop future
 
@@ -368,14 +379,15 @@ Dépôt git, workspace, plugins vides, états, commandes de vérification, profi
 Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, clavier et manette, via `PlayerIntent`. Premier modèle humanoïde et mélange d'animations.
 **Critères :** viser et tirer est agréable dans une salle de test, la caméra ne traverse pas les murs.
 **Vérifié le 2026-12-18 :** déplacement, esquive, tir et rechargement testés sans fenêtre (dont à deux joueurs), caméra balayée sur 6 000 images autour d'un pilier sans entrer dans un mur, captures en jeu. Salle de test, 1080p, RTX 4060 Ti, build de dev : 4,8 ms par image en moyenne, 5,8 ms au 99e centile.
-**Reste à valider :** l'agrément de la visée et du tir, clavier et manette en main, et le rendu des sons à l'oreille. Cocher M2 ensuite.
+**Retour de l'utilisateur du 2026-12-18 (clavier et souris) :** gameplay globalement bon, viseur a priori corrigé, marche « pâteuse ». La cadence passe de 119 à 151 pas par minute, celle du sprint de 130 à 151 (test `steps_keep_up_with_the_speed`).
+**Reste à valider :** la nouvelle marche, la manette, et le rendu des sons à l'oreille. Cocher M2 ensuite.
 **Reporté à M6 :** cheveux plus longs avec os secondaires, la coupe actuelle s'arrête au-dessus des épaules et elle est rigide.
 
 ### [ ] M3 : Survie
 Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigation, perception, salle sûre, sauvegarde, HUD.
 **Critères :** boucle complète sur un étage d'hôpital provisoire, où économiser ses munitions est un vrai choix.
 **Vérifié le 2026-12-18 :** étage parcouru du départ à la sortie par une simulation sans fenêtre, munitions suffisantes pour 50 à 70 % des ennemis (test), sauvegarde aller-retour. En jeu, par captures : ramassage, soin, coffre, sauvegarde, reprise, mort puis reprise, écran de fin, Noyé et Rampant. Hôpital, 1080p, RTX 4060 Ti, build de dev : 4,4 à 6,8 ms par image en moyenne, 5 à 11 ms au 99e centile, hors essais calés sur 60 Hz par le compositeur.
-**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. La barre noire en bas à droite était très probablement la bande sombre des murs, à 1 m du sol, qui traversait ce coin en visant l'horizon : elle est retirée, à confirmer par l'utilisateur. Les ennemis ne lui plaisent pas : modèles définitifs en M6.
+**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. La barre noire en bas à droite était très probablement la bande sombre des murs, à 1 m du sol, qui traversait ce coin en visant l'horizon : elle est retirée, à confirmer par l'utilisateur. Les ennemis ne lui plaisent pas : modèles définitifs en M6. Coffre jugé inutile, retiré. Munitions jugées trop rares : avec 60 % de balles au but, l'étage ne couvrait que 52 % des ennemis. Il en couvre 64 %.
 **Reste à valider :** une partie complète manette ou clavier en main, la tension et la rareté ressenties, le rendu des sons à l'oreille. Cocher M3 ensuite.
 
 ### [ ] M4 : Le monstre arrive
@@ -388,6 +400,9 @@ Ressac provisoire à l'échelle, cycle complet, palette et musique synchronisée
 ### [ ] M5 : Directeur
 Probabilités, conditions, faux présages, apparition garantie, scénarios par zone, journal et outils de debug.
 **Critères :** sur 1 000 parties simulées sans rendu, les garanties et plafonds sont toujours respectés, et les moments d'apparition varient.
+
+**Vérifié le 2026-12-18 :** sur 1 000 parties simulées, une apparition exactement dans l'avenue (en moyenne à 283 s, écart type 115 s, 72 % par la garantie), au plus une sur les hauteurs (47 % des parties), 0 à 2 faux présages. Sans fenêtre : les deux scénarios survivables sans tirer sur 6 graines chacun, garantie, faux présage, deux joueurs, sauvegarde. En jeu, par captures : apparition tirée au sort, arrivée au nord et au sud, panneau. Avenue, RTX 4060 Ti, build de dev : 1,8 ms par image en moyenne, 2,1 ms au 99e centile ; 2,5 et 3,0 ms en 3440×1440.
+**Reste à valider :** une partie en main, la fréquence ressentie, et l'arrivée au sud : la lune l'y éclaire de face et sa silhouette se détache moins qu'au nord.
 
 ### [ ] M6 : Assets et niveaux
 Kit modulaire, modèle et animations de Ressac, Inès finale avec cheveux, ennemis, Cuirassé. Hôpital, rues, métro et port enchaînés avec raccourcis.
@@ -420,13 +435,13 @@ cargo wasm                       vérifie game_core et game_client en WASM
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>` (`hospital`, `street`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra, `--act nod` la fait monter et descendre. L'écran de l'utilisateur est un 3440×1440 à 144 Hz, soit 6,9 ms par image : vérifier aussi en 21:9.
+- Options de lancement en dev : `--scene <nom>` (`hospital`, `street`, `avenue`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--skip <secondes>` (avance l'horloge du directeur et ouvre son panneau), `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra, `--act nod` la fait monter et descendre. L'écran de l'utilisateur est un 3440×1440 à 144 Hz, soit 6,9 ms par image : vérifier aussi en 21:9.
 - Vérifier une sensation sans clavier : `cargo dev -- --scene test --act aim,fire --frames 6,1 --screenshot <fichier>`. Le pilote automatique passe par les vraies entrées et ne capture pas la souris.
 - Aller droit à une situation : `cargo dev -- --scene street --phase rampage --spawn 1.2,-46`. Pour essayer des réglages sans toucher au dépôt, pointer `BEVY_ASSET_ROOT` vers un dossier qui contient une copie de `assets/`.
 - Écouter la musique en jeu : `cargo dev -- --scene style --cycle 8`.
 - `--act confirm` valide les menus, pour enchaîner mort et reprise. Changer `XDG_DATA_HOME` isole la sauvegarde pendant un essai. Avec `--scene`, elle reste en mémoire et ne touche pas à la vraie partie.
 - `--bench` : lancer seul et répéter. Une moyenne de 16,67 ms signifie que le compositeur a bridé la cadence, pas que le jeu est lent.
-- Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
+- Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F3 panneau du directeur, F4 apparition choisie par le directeur, Maj+F4 faux présage, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
 - Raccourcis de debug visés : téléportation, invincibilité, munitions, forcer une phase du monstre, changer de palette, afficher navigation et collisions.
 - Pour un changement visuel, produire une capture et la **regarder**.
 

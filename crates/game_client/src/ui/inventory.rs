@@ -1,13 +1,11 @@
-//! Panneau d'inventaire et de coffre. Il n'agit que par des `InventoryRequest`.
+//! Panneau d'inventaire. Il n'agit que par des `InventoryRequest`.
 
 use bevy::prelude::*;
 use game_core::{
     AppState,
     combat::{Weapon, WeaponCatalog},
-    interaction::{Interacted, Outcome},
     inventory::{
-        Inventory, InventoryAction, InventoryRefused, InventoryRequest, ItemCatalog, Refusal,
-        Stack, Stash,
+        Inventory, InventoryAction, InventoryRefused, InventoryRequest, ItemCatalog, Refusal, Stack,
     },
     player::PlayerId,
 };
@@ -41,16 +39,8 @@ impl Plugin for InventoryUiPlugin {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Panel {
-    #[default]
-    Bag,
-    Chest,
-}
-
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 struct Selection {
-    panel: Panel,
     index: usize,
     /// Premier objet d'une combinaison en attente du second.
     combining: Option<u8>,
@@ -61,42 +51,28 @@ struct Selection {
 struct Screen;
 
 #[derive(Component)]
-struct Cell(Panel, usize);
+struct Cell(usize);
 
 fn toggle(
     mut overlay: ResMut<Overlay>,
     mut selection: ResMut<Selection>,
-    players: Query<(&PlayerId, &ActionState<Action>), With<LocalPlayer>>,
-    mut interactions: MessageReader<Interacted>,
+    players: Query<&ActionState<Action>, With<LocalPlayer>>,
 ) {
     let pressed = players
         .iter()
-        .any(|(_, actions)| actions.just_pressed(&Action::Inventory));
-    let at_chest = interactions.read().any(|event| {
-        event.outcome == Outcome::ChestOpened && players.iter().any(|(id, _)| *id == event.player)
-    });
+        .any(|actions| actions.just_pressed(&Action::Inventory));
     let next = match *overlay {
-        Overlay::Closed if at_chest => Overlay::Chest,
         Overlay::Closed if pressed => Overlay::Inventory,
-        Overlay::Inventory | Overlay::Chest if pressed => Overlay::Closed,
+        Overlay::Inventory if pressed => Overlay::Closed,
         _ => return,
     };
     *overlay = next;
     *selection = Selection::default();
 }
 
-fn cells(panel: Panel, bag: &Inventory, stash: &Stash) -> usize {
-    match panel {
-        Panel::Bag => bag.slots.len(),
-        // Une case vide reste toujours affichée, pour pouvoir y venir.
-        Panel::Chest => stash.0.len().max(1),
-    }
-}
-
 fn select(
     mut input: MenuInput,
     overlay: Res<Overlay>,
-    stash: Res<Stash>,
     bags: Query<&Inventory, With<LocalPlayer>>,
     nodes: Query<(&Cell, &ComputedNode, &UiGlobalTransform)>,
     mut selection: ResMut<Selection>,
@@ -109,22 +85,11 @@ fn select(
     let mut next = selection.clone();
     let step = input.step();
     if step != IVec2::ZERO {
-        let len = cells(next.panel, bag, &stash);
         let (column, row) = (next.index % COLUMNS, next.index / COLUMNS);
         let target = IVec2::new(column as i32, row as i32) + step;
-        let leaves_right = next.panel == Panel::Bag
-            && step.x > 0
-            && (target.x >= COLUMNS as i32 || next.index + 1 >= len);
-        if leaves_right && *overlay == Overlay::Chest {
-            next.panel = Panel::Chest;
-            let last = cells(Panel::Chest, bag, &stash) - 1;
-            next.index = (row * COLUMNS).min(last / COLUMNS * COLUMNS);
-        } else if next.panel == Panel::Chest && target.x < 0 {
-            next.panel = Panel::Bag;
-            next.index = (row * COLUMNS + COLUMNS - 1).min(bag.slots.len() - 1);
-        } else if (0..COLUMNS as i32).contains(&target.x) && target.y >= 0 {
+        if (0..COLUMNS as i32).contains(&target.x) && target.y >= 0 {
             let index = target.y as usize * COLUMNS + target.x as usize;
-            if index < len {
+            if index < bag.slots.len() {
                 next.index = index;
             }
         }
@@ -135,10 +100,8 @@ fn select(
             .iter()
             .find(|(_, node, at)| under_pointer(node, at, pointer))
     {
-        (next.panel, next.index) = (cell.0, cell.1);
+        next.index = cell.0;
     }
-    // Le coffre a pu rétrécir sous la sélection.
-    next.index = next.index.min(cells(next.panel, bag, &stash) - 1);
     if next != *selection {
         next.refusal = None;
         *selection = next;
@@ -166,28 +129,23 @@ fn act(
         return;
     }
     let pointer = input.pointer();
-    let on_selection = nodes.iter().any(|(cell, node, at)| {
-        (cell.0, cell.1) == (selection.panel, selection.index) && under_pointer(node, at, pointer)
-    });
+    let on_selection = nodes
+        .iter()
+        .any(|(cell, node, at)| cell.0 == selection.index && under_pointer(node, at, pointer));
     let confirm = input.confirm() || input.click() && on_selection;
     let combine = input.combine() || input.right_click() && on_selection;
     let slot = selection.index as u8;
-    let action = match (selection.panel, selection.combining) {
-        (Panel::Chest, _) if confirm => Some(InventoryAction::Withdraw(selection.index as u16)),
-        (Panel::Chest, _) => None,
-        (Panel::Bag, Some(first)) if confirm || combine => {
+    let action = match selection.combining {
+        Some(first) if confirm || combine => {
             selection.combining = None;
             (first != slot).then_some(InventoryAction::Combine(first, slot))
         }
-        (Panel::Bag, _) if combine => {
+        _ if combine => {
             selection.combining = Some(slot);
             None
         }
-        (Panel::Bag, _) if confirm && *overlay == Overlay::Chest => {
-            Some(InventoryAction::Store(slot))
-        }
-        (Panel::Bag, _) if confirm => Some(InventoryAction::Use(slot)),
-        (Panel::Bag, _) if input.drop() => Some(InventoryAction::Drop(slot)),
+        _ if confirm => Some(InventoryAction::Use(slot)),
+        _ if input.drop() => Some(InventoryAction::Drop(slot)),
         _ => None,
     };
     if let Some(action) = action {
@@ -224,7 +182,6 @@ fn draw(
     mut commands: Commands,
     overlay: Res<Overlay>,
     selection: Res<Selection>,
-    stash: Res<Stash>,
     weapons: Res<WeaponCatalog>,
     texts: Texts,
     bags: Query<(Ref<Inventory>, Ref<Weapon>), With<LocalPlayer>>,
@@ -233,11 +190,8 @@ fn draw(
     let Some((bag, weapon)) = bags.iter().next() else {
         return;
     };
-    let stale = overlay.is_changed()
-        || selection.is_changed()
-        || stash.is_changed()
-        || bag.is_changed()
-        || weapon.is_changed();
+    let stale =
+        overlay.is_changed() || selection.is_changed() || bag.is_changed() || weapon.is_changed();
     if !stale || !overlay.shows_bag() && screens.is_empty() {
         return;
     }
@@ -252,51 +206,47 @@ fn draw(
         font_size: FontSize::Px(size),
         ..default()
     };
-    let cell =
-        |parent: &mut ChildSpawnerCommands, panel: Panel, index: usize, stack: Option<Stack>| {
-            let chosen = (selection.panel, selection.index) == (panel, index);
-            let waiting = panel == Panel::Bag && selection.combining == Some(index as u8);
-            let (fill, ink) = match (chosen, stack.is_some()) {
-                (true, _) => (LIGHT, INK),
-                (false, true) => (DARK, LIGHT),
-                (false, false) => (INK, LIGHT),
-            };
-            parent
-                .spawn((
-                    Cell(panel, index),
-                    Node {
-                        width: px(158),
-                        height: px(104),
-                        border: UiRect::all(px(if waiting { 5 } else { 2 })),
-                        padding: UiRect::all(px(10)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..default()
-                    },
-                    BackgroundColor(fill),
-                    BorderColor::all(if waiting || chosen { LIGHT } else { MID }),
-                ))
-                .with_children(|cell| {
-                    let Some(stack) = stack else {
-                        return;
-                    };
-                    cell.spawn((
-                        Text::new(texts.get(item_key(stack.item))),
-                        font(18.0),
-                        TextColor(ink),
-                    ));
-                    let held = panel == Panel::Bag && stack.item.weapon() == Some(weapon.kind);
-                    let mut note = amount(&stack, &weapons);
-                    if held {
-                        note = format!("{note}  {}", texts.get("bag.in_hand"));
-                    }
-                    cell.spawn((Text::new(note), font(17.0), TextColor(ink)));
-                });
+    let cell = |parent: &mut ChildSpawnerCommands, index: usize, stack: Option<Stack>| {
+        let chosen = selection.index == index;
+        let waiting = selection.combining == Some(index as u8);
+        let (fill, ink) = match (chosen, stack.is_some()) {
+            (true, _) => (LIGHT, INK),
+            (false, true) => (DARK, LIGHT),
+            (false, false) => (INK, LIGHT),
         };
-    let grid = |parent: &mut ChildSpawnerCommands,
-                panel: Panel,
-                title: &str,
-                stacks: Vec<Option<Stack>>| {
+        parent
+            .spawn((
+                Cell(index),
+                Node {
+                    width: px(158),
+                    height: px(104),
+                    border: UiRect::all(px(if waiting { 5 } else { 2 })),
+                    padding: UiRect::all(px(10)),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::SpaceBetween,
+                    ..default()
+                },
+                BackgroundColor(fill),
+                BorderColor::all(if waiting || chosen { LIGHT } else { MID }),
+            ))
+            .with_children(|cell| {
+                let Some(stack) = stack else {
+                    return;
+                };
+                cell.spawn((
+                    Text::new(texts.get(item_key(stack.item))),
+                    font(18.0),
+                    TextColor(ink),
+                ));
+                let held = stack.item.weapon() == Some(weapon.kind);
+                let mut note = amount(&stack, &weapons);
+                if held {
+                    note = format!("{note}  {}", texts.get("bag.in_hand"));
+                }
+                cell.spawn((Text::new(note), font(17.0), TextColor(ink)));
+            });
+    };
+    let grid = |parent: &mut ChildSpawnerCommands, title: &str, stacks: Vec<Option<Stack>>| {
         parent
             .spawn(Node {
                 flex_direction: FlexDirection::Column,
@@ -315,25 +265,18 @@ fn draw(
                     })
                     .with_children(|grid| {
                         for (index, stack) in stacks.into_iter().enumerate() {
-                            cell(grid, panel, index, stack);
+                            cell(grid, index, stack);
                         }
                     });
             });
     };
 
-    let chosen = match selection.panel {
-        Panel::Bag => bag.slots.get(selection.index).copied().flatten(),
-        Panel::Chest => stash.0.get(selection.index).copied(),
-    };
+    let chosen = bag.slots.get(selection.index).copied().flatten();
     let description = match (selection.refusal, selection.combining, chosen) {
         (Some(refusal), ..) => texts.get(refusal_key(refusal)),
         (_, Some(_), _) => texts.get("bag.combining"),
         (_, _, Some(stack)) => texts.get(&format!("{}.about", item_key(stack.item))),
         _ => String::new(),
-    };
-    let hint = match *overlay {
-        Overlay::Chest => "bag.keys_chest",
-        _ => "bag.keys",
     };
     commands
         .spawn((
@@ -359,14 +302,7 @@ fn draw(
                     ..default()
                 })
                 .with_children(|panels| {
-                    grid(panels, Panel::Bag, "bag.title", bag.slots.clone());
-                    if *overlay == Overlay::Chest {
-                        let mut stacks: Vec<_> = stash.0.iter().copied().map(Some).collect();
-                        if stacks.is_empty() {
-                            stacks.push(None);
-                        }
-                        grid(panels, Panel::Chest, "bag.chest", stacks);
-                    }
+                    grid(panels, "bag.title", bag.slots.clone());
                 });
             screen.spawn((
                 Text::new(description),
@@ -378,7 +314,7 @@ fn draw(
                 },
             ));
             screen.spawn((
-                Text::new(texts.get(hint)),
+                Text::new(texts.get("bag.keys")),
                 font(18.0),
                 TextColor(LIGHT.with_alpha(0.7)),
             ));

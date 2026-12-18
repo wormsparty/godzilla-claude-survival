@@ -17,11 +17,9 @@
         "ending.line": "Thanks for playing.",
 
         "bag.title": "Inventory",
-        "bag.chest": "Storage",
         "bag.in_hand": "Equipped",
         "bag.combining": "Combine with...",
         "bag.keys": "E Use / Equip   C Combine   X Drop   Tab Close",
-        "bag.keys_chest": "E Move   C Combine   X Drop   Tab Close",
 
         "refusal.full": "Inventory full",
         "refusal.in_hand": "Currently equipped",
@@ -32,7 +30,6 @@
         "hud.open": "E   Open",
         "hud.close": "E   Close",
         "hud.search": "E   Search",
-        "hud.chest": "E   Storage",
 
         "say.took": "{}",
         "say.found": "{}",
@@ -67,5 +64,7 @@
         "item.stairs_badge.about": "Unlocks the stairwell door.",
         "item.station_key": "Station Key",
         "item.station_key.about": "Unlocks the metro station on the seafront.",
+        "item.metro_key": "Metro Key",
+        "item.metro_key.about": "Unlocks the harbor metro entrance.",
     },
 )

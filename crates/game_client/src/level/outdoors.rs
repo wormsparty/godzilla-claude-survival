@@ -285,7 +285,15 @@ pub fn build(commands: &mut Commands, kit: &mut InkKit, batch: &mut InkBatch, le
         }
     }
     let v = Vec3::new;
-    let south = 60.0;
+    let south = level.south_shore.unwrap_or(60.0);
+    if let Some(shore) = level.south_shore {
+        let (sea, quay) = (kit.ink(0.45, 0.0), kit.ink(1.35, 0.0));
+        let at = Transform::from_xyz(0.0, -2.2, shore + 500.0);
+        batch.add(&sea, v(2400.0, 1.0, 1000.0), at);
+        let at = Transform::from_xyz(0.0, 0.15, shore - 0.4);
+        batch.add(&quay, v(400.0, 0.5, 0.8), at);
+    }
+    let (middle, length) = (level.bounds.center().y, level.bounds.1.y - level.bounds.0.y);
     for (at, size, ink) in [
         // Chaussée, trottoirs, quai, mer.
         (
@@ -301,14 +309,18 @@ pub fn build(commands: &mut Commands, kit: &mut InkKit, batch: &mut InkBatch, le
     }
     // Marquage au sol : il donne la perspective de la rue.
     let paint = kit.ink(1.7, 0.0);
-    for dash in 0..14 {
-        let at = v(0.0, 0.006, 1.0 - dash as f32 * 5.4);
+    for dash in 0..(length / 5.4) as u32 {
+        let at = v(0.0, 0.006, level.bounds.1.y - 2.5 - dash as f32 * 5.4);
         batch.add(&paint, v(0.16, 0.012, 2.4), Transform::from_translation(at));
     }
     let curb = kit.ink(1.35, 0.0);
     for side in [-1.0, 1.0] {
-        let at = v(side * 8.1, 0.02, -35.0);
-        batch.add(&curb, v(1.8, 0.1, 80.0), Transform::from_translation(at));
+        let at = v(side * 8.1, 0.02, middle);
+        batch.add(
+            &curb,
+            v(1.8, 0.1, length + 2.5),
+            Transform::from_translation(at),
+        );
     }
     // Enseigne de la station et totem lumineux : le but se voit depuis le départ.
     let exit = level.exit;
@@ -342,9 +354,9 @@ pub fn build(commands: &mut Commands, kit: &mut InkKit, batch: &mut InkBatch, le
         let angle = index as f32 / 40.0 * TAU;
         let wave = (index as f32 * 2.4).sin();
         let far = v(angle.cos(), 0.0, angle.sin()) * (85.0 + 22.0 * wave);
-        let at = v(0.0, 0.0, -35.0) + far;
+        let at = v(0.0, 0.0, middle) + far;
         // Rien au large : seule la mer, et ce qui en sortira.
-        if at.z < SHORE + 8.0 {
+        if at.z < SHORE + 8.0 || at.z > south - 8.0 {
             continue;
         }
         let height = 17.0 + 9.0 * (index as f32 * 1.7).sin();

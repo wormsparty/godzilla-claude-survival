@@ -1,4 +1,4 @@
-//! Objets, inventaire à emplacements, coffre partagé, soins et tirage des conteneurs.
+//! Objets, inventaire à emplacements, soins et tirage des conteneurs.
 
 use bevy::{platform::collections::HashMap, prelude::*};
 use rand::Rng;
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     combat::{Health, Weapon, WeaponCatalog, WeaponKind},
     data::RonAssetPlugin,
-    interaction::{Chest, NetIds, Pickup, within_reach},
+    interaction::{NetIds, Pickup},
     player::{PlayerId, PlayerTuning, Vitals},
 };
 
@@ -16,7 +16,6 @@ pub struct InventoryPlugin;
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(RonAssetPlugin::<ItemCatalog>::new("items.ron"))
-            .init_resource::<Stash>()
             .add_message::<InventoryRequest>()
             .add_message::<InventoryRefused>()
             .add_message::<ItemUsed>()
@@ -44,6 +43,7 @@ pub enum ItemKind {
     PharmacyKey,
     StairsBadge,
     StationKey,
+    MetroKey,
 }
 
 impl ItemKind {
@@ -221,24 +221,6 @@ impl Inventory {
     }
 }
 
-/// Coffre commun à toutes les salles sûres.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Stash(pub Vec<Stack>);
-
-impl Stash {
-    fn add(&mut self, mut stack: Stack, catalog: &ItemCatalog) {
-        let limit = catalog.items.get(&stack.item).map_or(1, |spec| spec.stack);
-        for held in self.0.iter_mut().filter(|held| held.item == stack.item) {
-            let moved = stack.count.min(limit.saturating_sub(held.count));
-            held.count += moved;
-            stack.count -= moved;
-        }
-        if stack.count > 0 {
-            self.0.push(stack);
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InventoryAction {
     /// Équipe une arme ou utilise un soin.
@@ -248,8 +230,6 @@ pub enum InventoryAction {
     Move(u8, u8),
     /// Pose l'objet au sol.
     Drop(u8),
-    Store(u8),
-    Withdraw(u16),
 }
 
 /// Geste d'un joueur dans son inventaire. Arrive par message, et non par `PlayerIntent`, parce
@@ -285,9 +265,7 @@ fn apply_requests(
     catalog: Res<ItemCatalog>,
     weapons: Res<WeaponCatalog>,
     tuning: Res<PlayerTuning>,
-    mut stash: ResMut<Stash>,
     mut ids: ResMut<NetIds>,
-    chests: Query<&Transform, With<Chest>>,
     mut players: Query<(
         &PlayerId,
         &Transform,
@@ -311,11 +289,6 @@ fn apply_requests(
             continue;
         }
         let feet = tuning.body.feet(transform.translation);
-        let at_chest = || {
-            chests
-                .iter()
-                .any(|chest| within_reach(feet, chest.translation, 2.5))
-        };
         let in_hand = |stack: Stack| stack.item.weapon() == Some(weapon.kind);
         let outcome = match request.action {
             InventoryAction::Use(slot) => inventory.get(slot).map_or(Ok(()), |stack| {
@@ -373,31 +346,6 @@ fn apply_requests(
                 }
                 None => Ok(()),
             },
-            InventoryAction::Store(slot) => match inventory.get(slot) {
-                Some(stack) if in_hand(stack) => Err(Refusal::WeaponInHand),
-                Some(stack) if at_chest() => {
-                    inventory.slots[usize::from(slot)] = None;
-                    stash.add(stack, &catalog);
-                    Ok(())
-                }
-                _ => Ok(()),
-            },
-            InventoryAction::Withdraw(index) => {
-                let index = usize::from(index);
-                match stash.0.get(index).copied() {
-                    Some(stack) if at_chest() => match inventory.add(stack, &catalog) {
-                        None => {
-                            stash.0.remove(index);
-                            Ok(())
-                        }
-                        Some(rest) => {
-                            stash.0[index] = rest;
-                            Err(Refusal::Full)
-                        }
-                    },
-                    _ => Ok(()),
-                }
-            }
         };
         if let Err(reason) = outcome {
             refused.write(InventoryRefused {

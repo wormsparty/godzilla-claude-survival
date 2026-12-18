@@ -10,7 +10,7 @@ pub mod stance;
 pub mod wounds;
 
 pub use encounter::{
-    Attack, AttackKind, Encounter, EncounterSpec, Exploded, GiantPart, GiantStep, GiantStruck,
+    Attack, AttackKind, Cue, Encounter, EncounterSpec, Exploded, GiantPart, GiantStep, GiantStruck,
     MonsterTuning, Mood, Ressac, StrikeLanded, is_giant,
 };
 pub use stance::Stance;

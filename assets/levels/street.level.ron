@@ -9,6 +9,7 @@
 //   z   4  hôpital
 (
     name: "street",
+    next: Some("avenue"),
     bounds: ((-13.0, -74.0), (13.0, 3.5)),
     height: 3.2,
     roof: false,
@@ -87,7 +88,6 @@
         (at: (-6.2, -65.0), power: 0.9),
         (at: (7.0, -44.4), power: 0.9),
     ],
-    chests: [],
     items: [
         (stack: (item: PistolAmmo, count: 6), at: (-3.4, 0.0, -12.9)),
         (stack: (item: Bandage), at: (6.4, 0.0, -22.6)),

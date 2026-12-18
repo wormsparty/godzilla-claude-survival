@@ -8,8 +8,9 @@
     },
     // Distance parcourue par cycle complet (deux pas) de chaque animation.
     strides: (walk: 1.27, jog: 4.1, sprint: 4.6),
-    // Cycles par seconde selon la vitesse : à l'arrêt, puis par m/s.
-    cadence: (base: 0.62, per_speed: 0.16),
+    // Cycles par seconde selon la vitesse : à l'arrêt, puis par m/s. Un cycle fait deux pas.
+    // `sprint` presse la foulée de course, un peu trop longue dans le pack.
+    cadence: (base: 0.75, per_speed: 0.22, sprint: 1.16),
     // Instants des appuis dans le cycle.
     footfalls: (0.1, 0.6),
     // Au-delà de cet angle, les jambes marchent à reculons plutôt que de se tordre.

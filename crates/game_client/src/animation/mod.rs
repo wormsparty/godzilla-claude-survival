@@ -73,6 +73,31 @@ pub struct CharacterLook {
     stoop: (f32, f32, f32),
 }
 
+/// Allure à une vitesse donnée : parts de course et de sprint, puis cycles par seconde.
+struct Gait {
+    jog: f32,
+    sprint: f32,
+    cadence: f32,
+}
+
+impl CharacterLook {
+    fn gait(&self, speed: f32, walk_speed: f32, sprint_speed: f32) -> Gait {
+        let strides = &self.strides;
+        let stride = speed / (self.cadence.base + self.cadence.per_speed * speed);
+        let jog = ((stride - strides.walk) / (strides.jog - strides.walk)).clamp(0.0, 1.0);
+        let sprint = ((speed - walk_speed) / (sprint_speed - walk_speed)).clamp(0.0, 1.0);
+        let stride = strides
+            .walk
+            .lerp(strides.jog, jog)
+            .lerp(strides.sprint, sprint);
+        Gait {
+            jog,
+            sprint,
+            cadence: speed / stride * 1f32.lerp(self.cadence.sprint, sprint),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 struct Strides {
     walk: f32,
@@ -84,6 +109,7 @@ struct Strides {
 struct Cadence {
     base: f32,
     per_speed: f32,
+    sprint: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -527,19 +553,16 @@ fn animate(
         ease(&mut rig.twist, twist);
 
         // La foulée visée fixe la part de course dans la marche, pour que les pieds ne glissent pas.
-        let cadence = look.cadence.base + look.cadence.per_speed * speed;
-        let stride = speed / cadence;
-        let strides = &look.strides;
-        let jog = ((stride - strides.walk) / (strides.jog - strides.walk)).clamp(0.0, 1.0);
-        let movement = &tuning.movement;
-        let sprint = ((speed - movement.walk_speed)
-            / (movement.sprint_speed - movement.walk_speed))
-            .clamp(0.0, 1.0);
-        let gait_stride = strides
-            .walk
-            .lerp(strides.jog, jog)
-            .lerp(strides.sprint, sprint);
-        let turn = speed / gait_stride * dt * if backwards { -1.0 } else { 1.0 };
+        let Gait {
+            jog,
+            sprint,
+            cadence,
+        } = look.gait(
+            speed,
+            tuning.movement.walk_speed,
+            tuning.movement.sprint_speed,
+        );
+        let turn = cadence * dt * if backwards { -1.0 } else { 1.0 };
         let before = rig.phase;
         rig.phase = (rig.phase + turn).rem_euclid(1.0);
         for footfall in [look.footfalls.0, look.footfalls.1] {
@@ -661,5 +684,19 @@ mod tests {
             ron::from_str(include_str!("../../../../assets/data/ines.character.ron")).unwrap();
         assert!(look.strides.walk < look.strides.jog && look.strides.jog < look.strides.sprint);
         assert!(look.surfaces.contains_key("coat"));
+    }
+
+    /// Une marche trop lente pour sa vitesse paraît pâteuse.
+    #[test]
+    fn steps_keep_up_with_the_speed() {
+        let look: CharacterLook =
+            ron::from_str(include_str!("../../../../assets/data/ines.character.ron")).unwrap();
+        let tuning: PlayerTuning =
+            ron::from_str(include_str!("../../../../assets/data/main.player.ron")).unwrap();
+        let (walk, sprint) = (tuning.movement.walk_speed, tuning.movement.sprint_speed);
+        let steps = |speed| look.gait(speed, walk, sprint).cadence * 120.0;
+        assert!((135.0..165.0).contains(&steps(walk)), "{}", steps(walk));
+        assert!(steps(sprint) >= steps(walk), "{}", steps(sprint));
+        assert!(steps(tuning.movement.aim_speed) < steps(walk));
     }
 }

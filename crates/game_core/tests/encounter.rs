@@ -10,9 +10,10 @@ use game_core::{
     AppState, GameCorePlugin, NetId,
     avian3d::prelude::*,
     combat::{DamageDealt, Health, Weapon, WeaponCatalog},
+    director::{Director, DirectorOrder, DirectorTuning},
     enemies::{Enemy, EnemyCatalog},
     inventory::{Inventory, ItemCatalog, ItemKind},
-    level::{Block, BlockKind, Door, LevelData},
+    level::{Area, Block, BlockKind, Door, LevelData},
     monster::{
         Attack, AttackKind, Encounter, GiantPart, GiantStruck, MonsterPhase, MonsterTuning,
         RequestMonsterPhase, Ressac, Scar, Stance, Wounds,
@@ -31,6 +32,10 @@ macro_rules! data {
 
 fn street() -> LevelData {
     data!("levels/street.level.ron")
+}
+
+fn avenue() -> LevelData {
+    data!("levels/avenue.level.ron")
 }
 
 fn rules() -> MonsterTuning {
@@ -57,6 +62,7 @@ impl Run {
         .insert_resource::<ItemCatalog>(data!("data/main.items.ron"))
         .insert_resource::<EnemyCatalog>(data!("data/main.enemies.ron"))
         .insert_resource(rules())
+        .insert_resource::<DirectorTuning>(data!("data/main.director.ron"))
         .insert_resource(level)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,
@@ -142,6 +148,15 @@ impl Run {
         self.set::<Position>(id, |position| position.0 = Vec3::new(x, 1.04, z));
     }
 
+    fn order(&mut self, order: DirectorOrder) {
+        self.app.world_mut().write_message(order);
+        self.run(0.1);
+    }
+
+    fn director(&self) -> Director {
+        self.app.world().resource::<Director>().clone()
+    }
+
     fn phase(&self) -> MonsterPhase {
         *self.app.world().resource::<MonsterPhase>()
     }
@@ -152,6 +167,17 @@ impl Run {
 
     fn encounter(&mut self) -> Mut<'_, Encounter> {
         self.app.world_mut().resource_mut::<Encounter>()
+    }
+
+    /// Comme si l'apparition du niveau était passée.
+    fn encounter_over(&mut self) {
+        self.force(MonsterPhase::Retreat);
+        assert!(self.until(20.0, |run| run.phase() == MonsterPhase::Dormant));
+        self.run(0.1);
+        self.app
+            .world_mut()
+            .resource_mut::<Director>()
+            .since_appearance = 100.0;
     }
 
     fn stance(&mut self) -> Stance {
@@ -358,7 +384,7 @@ fn survive(run: &mut Run) -> bool {
         &AppState::InGame
     );
     run.until(20.0, |run| {
-        run.app.world().resource::<State<AppState>>().get() == &AppState::Ending
+        run.app.world().resource::<State<AppState>>().get() == &AppState::Loading
     })
 }
 
@@ -591,4 +617,213 @@ fn the_street_stays_wrecked_after_loading() {
     assert_eq!(wrecks(&mut again), before);
     assert!(again.encounter().is_over(), "il ne revient pas");
     assert!(again.get::<Position>(0).0.z < -30.0, "là où il est reparti");
+}
+
+/// Avenue où un seul scénario est possible.
+fn avenue_with(scenario: &str) -> LevelData {
+    let mut level = avenue();
+    let zone = level.director.as_mut().unwrap();
+    zone.scenarios.retain(|other| other.name == scenario);
+    assert_eq!(zone.scenarios.len(), 1);
+    level
+}
+
+const KEY_SPOT: Vec2 = Vec2::new(7.2, 19.8);
+
+fn take_metro_key(run: &mut Run) {
+    run.put(0, KEY_SPOT.x, KEY_SPOT.y);
+    run.run(0.1);
+    run.use_at(0, Vec2::new(7.9, 20.9));
+    assert_eq!(run.get::<Inventory>(0).count(ItemKind::MetroKey), 1);
+}
+
+#[test]
+fn the_avenue_waits_for_the_key_then_he_comes() {
+    let mut level = avenue();
+    level.enemies.clear();
+    let mut run = Run::new(level, 1);
+    run.put(0, 0.0, -17.0);
+    run.run(20.0);
+    assert_eq!(run.phase(), MonsterPhase::Dormant, "trop tôt");
+    take_metro_key(&mut run);
+    run.run(1.5);
+    assert_eq!(run.phase(), MonsterPhase::Omen, "il est dû");
+    // Sans l'avoir vu partir, la sortie ne mène nulle part.
+    run.put(0, -6.4, -65.0);
+    run.run(1.0);
+    assert_eq!(
+        run.app.world().resource::<State<AppState>>().get(),
+        &AppState::InGame
+    );
+    assert!(run.until(60.0, |run| run.phase() == MonsterPhase::Arrival));
+    run.run(0.1);
+    assert_eq!(run.director().appearances, 1);
+    assert!(run.until(60.0, |run| {
+        run.app.world().resource::<State<AppState>>().get() == &AppState::Ending
+    }));
+    assert!(run.director().since_appearance < 1.0);
+}
+
+/// La clé en main, elle remonte toute l'avenue d'abri en abri, que Ressac soit devant ou derrière.
+#[test]
+fn both_scenarios_can_be_survived_without_a_shot() {
+    for (name, side) in [("north", 1.0), ("south", -1.0)] {
+        let mut escapes = 0;
+        for seed in 0..6 {
+            let mut run = Run::new(avenue_with(name), 1);
+            run.app.insert_resource(GameRng::from_seed(seed));
+            take_metro_key(&mut run);
+            let ok = flee_to_the_metro(&mut run, side);
+            println!("{name}, graine {seed} : sauvée {ok}, {:?}", run.phase());
+            assert_eq!(run.wounds().total, 0.0);
+            escapes += u32::from(ok);
+        }
+        assert!(escapes >= 5, "{name} : {escapes} parties survivables sur 6");
+    }
+}
+
+fn flee_to_the_metro(run: &mut Run, side: f32) -> bool {
+    if !run.until(60.0, |run| run.phase() == MonsterPhase::Rampage) {
+        return false;
+    }
+    let covers = [
+        (3.2, 11.5),
+        (-2.8, 0.5),
+        (3.9, -11.5),
+        (-3.6, -23.0),
+        (4.2, -34.0),
+        (-3.2, -48.0),
+    ];
+    for (x, z) in covers {
+        let depth = if x < 0.0 { 2.4 } else { 1.2 };
+        if !dash(run, Vec2::new(x, z + side * depth)) {
+            return false;
+        }
+    }
+    if !dash(run, Vec2::new(-2.7, -65.0)) {
+        return false;
+    }
+    run.use_at(0, Vec2::new(-3.6, -65.0));
+    run.use_at(0, Vec2::new(-3.6, -65.0));
+    run.go(0, Vec2::new(-6.4, -65.0), 5.0)
+        && run.until(10.0, |run| run.phase() == MonsterPhase::Retreat)
+        && run.until(20.0, |run| {
+            run.app.world().resource::<State<AppState>>().get() == &AppState::Ending
+        })
+}
+
+#[test]
+fn he_rises_on_the_chosen_side_and_wrecks_only_that_front() {
+    for (name, sign) in [("north", -1.0), ("south", 1.0)] {
+        let mut level = avenue_with(name);
+        level.enemies.clear();
+        let mut run = Run::new(level, 1);
+        run.put(0, 0.0, -17.0);
+        run.order(DirectorOrder::Appear);
+        assert_eq!(run.phase(), MonsterPhase::Omen);
+        run.force(MonsterPhase::Rampage);
+        run.set::<Health>(0, |h| (h.current, h.max) = (1e6, 1e6));
+        // À découvert, entre lui et le premier abri.
+        run.put(0, 0.0, if sign < 0.0 { -64.0 } else { 23.0 });
+        run.only(AttackKind::Blast);
+        run.wait_for_attack();
+        run.run(3.0);
+        let stance = run.stance();
+        assert!(stance.at.z * sign > 50.0, "{name} : {}", stance.at);
+        assert!(
+            (stance.mouth().z - stance.at.z) * sign < -15.0,
+            "dos à la rue"
+        );
+        let world = run.app.world_mut();
+        let mut blocks = world.query::<(&Block, &Transform)>();
+        let fallen: Vec<f32> = blocks
+            .iter(world)
+            .filter(|(block, _)| block.falls && block.broken)
+            .map(|(_, at)| at.translation.z)
+            .collect();
+        assert!(
+            fallen.len() == 1 && fallen[0] * sign > 0.0,
+            "{name} : {fallen:?}"
+        );
+        assert!(run.until(30.0, |run| run.get::<Health>(0).current < 1e6));
+    }
+}
+
+#[test]
+fn a_false_omen_fades_without_him() {
+    let mut level = avenue();
+    level.enemies.clear();
+    let mut run = Run::new(level, 1);
+    run.put(0, 0.0, -17.0);
+    run.order(DirectorOrder::Skip(100.0));
+    run.order(DirectorOrder::FalseOmen);
+    assert_eq!(run.phase(), MonsterPhase::Omen);
+    run.until(15.0, |run| run.phase() != MonsterPhase::Omen);
+    assert_eq!(run.phase(), MonsterPhase::Dormant);
+    run.run(0.1);
+    let director = run.director();
+    assert_eq!(director.appearances, 0);
+    assert!(director.since_alert < 1.0 && director.since_appearance > 100.0);
+    assert!(!run.encounter().is_over());
+}
+
+#[test]
+fn he_needs_every_player_in_place_and_nobody_in_a_safe_room() {
+    let start = |change: fn(&mut LevelData)| {
+        let mut level = avenue();
+        level.enemies.clear();
+        change(&mut level);
+        let mut run = Run::new(level, 2);
+        run.put(0, 0.0, -17.0);
+        run.put(1, 1.5, -17.0);
+        run.order(DirectorOrder::Skip(10_000.0));
+        run
+    };
+    let mut run = start(|_| {});
+    assert!(run.until(120.0, |run| run.phase() == MonsterPhase::Omen));
+
+    let mut run = start(|_| {});
+    // L'un est trop au nord pour tous les scénarios.
+    run.put(1, 0.0, -70.0);
+    run.until(120.0, |run| {
+        run.encounter().place(&avenue()).is_some() && run.phase() != MonsterPhase::Dormant
+    });
+    assert_eq!(run.director().appearances, 0);
+
+    let mut run =
+        start(|level| level.safe_rooms = vec![Area(Vec2::new(1.0, -18.0), Vec2::new(3.0, -16.0))]);
+    run.until(120.0, |run| run.phase() != MonsterPhase::Dormant);
+    assert_eq!(run.phase(), MonsterPhase::Dormant, "un joueur est à l'abri");
+}
+
+#[test]
+fn the_director_remembers_across_levels_and_saves() {
+    let mut street = street();
+    street.enemies.clear();
+    let mut run = Run::new(street, 1);
+    {
+        let mut director = run.app.world_mut().resource_mut::<Director>();
+        (director.false_omens, director.appearances) = (2, 1);
+        director.since_appearance = 100.0;
+    }
+    run.encounter_over();
+    let exit = run.app.world().resource::<LevelData>().exit.center();
+    run.put(0, exit.x, exit.y);
+    run.run(0.2);
+    assert_eq!(run.app.world().resource::<Passage>().level, "avenue");
+    run.app.insert_resource(avenue());
+    run.enter(AppState::InGame);
+    run.run(0.5);
+    let director = run.director();
+    assert_eq!((director.false_omens, director.appearances), (2, 0));
+    assert!(director.since_appearance >= 100.0);
+
+    let game = run.app.world().resource::<SaveSlot>().load().unwrap();
+    assert_eq!(game.level, "avenue");
+    let mut again = Run::new(avenue(), 0);
+    again.enter(AppState::Loading);
+    again.app.insert_resource(PendingRestore(game));
+    again.enter(AppState::InGame);
+    assert_eq!(again.director().false_omens, 2);
+    assert!(again.director().since_appearance >= 100.0);
 }

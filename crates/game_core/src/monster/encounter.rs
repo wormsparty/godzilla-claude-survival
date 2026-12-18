@@ -155,7 +155,7 @@ impl GiantAttack {
     }
 }
 
-/// Lieu d'une apparition scriptée, dans le fichier du niveau.
+/// Lieu d'une apparition, dans le fichier du niveau.
 #[derive(Clone, Debug, Deserialize)]
 pub struct EncounterSpec {
     /// Y entrer déclenche le présage.
@@ -167,6 +167,24 @@ pub struct EncounterSpec {
     pub advances: Vec2,
     /// Abri où il perd la trace des joueurs.
     pub haven: Area,
+    /// Direction qu'il regarde en sortant de l'eau, en degrés. 0 = vers le sud (+Z).
+    #[serde(default)]
+    pub heading: f32,
+    /// Seuls les volumes fragiles de cette zone s'effondrent à son arrivée. Absente : tous.
+    #[serde(default)]
+    pub ruins: Option<Area>,
+}
+
+/// Ce qui a provoqué l'apparition en cours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Cue {
+    /// Écrite dans le niveau.
+    #[default]
+    Scripted,
+    /// Choisie par le directeur : rang dans `Zone::scenarios`.
+    Scenario(usize),
+    /// Un présage sans suite.
+    Hoax { seconds: f32 },
 }
 
 /// Impact annoncé à un endroit précis.
@@ -225,6 +243,7 @@ pub struct Encounter {
     pub mood: Mood,
     /// Temps restant à chanceler après une grave blessure.
     pub reeling: f32,
+    cue: Cue,
     /// L'apparition de ce niveau a eu lieu, et le calme est revenu.
     over: bool,
     rest: f32,
@@ -239,6 +258,28 @@ pub struct Encounter {
 impl Encounter {
     pub fn is_over(&self) -> bool {
         self.over
+    }
+
+    /// Prépare l'origine de la prochaine alerte, juste avant de demander le présage.
+    pub fn announce(&mut self, cue: Cue) {
+        self.cue = cue;
+    }
+
+    pub fn is_hoax(&self) -> bool {
+        matches!(self.cue, Cue::Hoax { .. })
+    }
+
+    /// Lieu de l'apparition en cours. Un outil de debug peut la lancer sans l'avoir annoncée.
+    pub fn place<'a>(&self, level: &'a LevelData) -> Option<&'a EncounterSpec> {
+        let scenario = |index: usize| {
+            let zone = level.director.as_ref()?;
+            zone.scenarios.get(index).map(|scenario| &scenario.place)
+        };
+        match self.cue {
+            Cue::Scripted => level.encounter.as_ref().or_else(|| scenario(0)),
+            Cue::Scenario(index) => scenario(index),
+            Cue::Hoax { .. } => None,
+        }
     }
 
     /// Nombre d'attaques lancées : identifie celle en cours.
@@ -336,15 +377,27 @@ fn direct(
     mut encounter: ResMut<Encounter>,
     mut requests: MessageWriter<RequestMonsterPhase>,
 ) {
-    let Some(spec) = &level.encounter else {
-        return;
-    };
     encounter.elapsed += time.delta_secs();
     let elapsed = encounter.elapsed;
+    if let Cue::Hoax { seconds } = encounter.cue {
+        if *phase == MonsterPhase::Omen && elapsed >= seconds {
+            requests.write(RequestMonsterPhase {
+                phase: MonsterPhase::Dormant,
+                forced: false,
+            });
+        }
+        return;
+    }
+    let Some(spec) = encounter.place(&level) else {
+        return;
+    };
     let alive = || players.iter().filter(|player| !player.3.is_dead());
     let anyone_in = |area: &Area| alive().any(|player| area.contains(player.1.0.xz()));
     let next = match *phase {
-        MonsterPhase::Dormant => !encounter.over && anyone_in(&spec.trigger),
+        // Les scénarios du directeur, eux, attendent sa décision.
+        MonsterPhase::Dormant => {
+            level.encounter.is_some() && !encounter.over && anyone_in(&spec.trigger)
+        }
         MonsterPhase::Omen => {
             elapsed >= tuning.omen.1
                 || elapsed >= tuning.omen.0 && spec.reveal.iter().any(&anyone_in)
@@ -386,9 +439,6 @@ fn begin_phase(
     mut blocks: Query<(Entity, &NetId, &Transform, &mut Block)>,
     mut broken: MessageWriter<BlockBroken>,
 ) {
-    let Some(spec) = &level.encounter else {
-        return;
-    };
     for change in changes.read() {
         encounter.elapsed = 0.0;
         encounter.attack = None;
@@ -397,12 +447,17 @@ fn begin_phase(
         match change.to {
             MonsterPhase::Dormant => {
                 encounter.over = encounter.over || change.from == MonsterPhase::Retreat;
+                encounter.cue = Cue::Scripted;
                 for entity in &bodies {
                     commands.entity(entity).despawn();
                 }
                 continue;
             }
-            MonsterPhase::Omen => continue,
+            MonsterPhase::Omen => {
+                // Une seconde apparition dans le même lieu repart de zéro.
+                encounter.over &= encounter.is_hoax();
+                continue;
+            }
             MonsterPhase::Arrival => wounds.begin_appearance(),
             MonsterPhase::Rampage => {
                 encounter.rest = tuning.rest.0;
@@ -411,30 +466,35 @@ fn begin_phase(
             }
             MonsterPhase::Retreat => {}
         }
+        let Some(spec) = encounter.place(&level) else {
+            continue;
+        };
         if giants.is_empty() {
             let depth = match change.to {
                 MonsterPhase::Arrival => tuning.body.hidden_depth,
                 _ => tuning.body.wading_depth,
             };
             let at = Vec3::new(spec.emerges.x, -depth, spec.emerges.y);
-            appear(&mut commands, at, tuning.body.turned.to_radians());
+            let yaw = spec.heading + tuning.body.turned;
+            appear(&mut commands, at, yaw.to_radians());
         }
         for (entity, id, at, mut block) in &mut blocks {
-            if block.falls {
+            let here = at.translation.xz();
+            if block.falls && spec.ruins.is_none_or(|area| area.contains(here)) {
                 block.shatter(entity, *id, at, &mut commands, &mut broken);
             }
         }
     }
 }
 
-fn appear(commands: &mut Commands, at: Vec3, turned: f32) {
+fn appear(commands: &mut Commands, at: Vec3, yaw: f32) {
     let here = || {
         (
             Transform::from_translation(at),
             DespawnOnExit(AppState::InGame),
         )
     };
-    commands.spawn((Ressac, RESSAC, Stance::standing(at, turned), here()));
+    commands.spawn((Ressac, RESSAC, Stance::standing(at, yaw), here()));
     let parts = (0..HIDE.len())
         .map(|index| (GiantPart::Hide(index), HIDE[index].1))
         .chain([0, 1].map(|side| (GiantPart::Gill(side), GILL_RADIUS)))
@@ -484,7 +544,7 @@ fn attack(
     mut landed: MessageWriter<StrikeLanded>,
     mut broken: MessageWriter<BlockBroken>,
 ) {
-    let (Some(spec), Some(stance)) = (&level.encounter, giants.iter().next()) else {
+    let (Some(spec), Some(stance)) = (encounter.place(&level), giants.iter().next()) else {
         return;
     };
     if *phase != MonsterPhase::Rampage {
@@ -808,11 +868,13 @@ fn pose(
     mut giants: Query<(&mut Stance, &mut Transform), With<Ressac>>,
     mut steps: MessageWriter<GiantStep>,
 ) {
-    let Some(spec) = &level.encounter else {
+    let Some(spec) = encounter.place(&level) else {
         return;
     };
     let dt = time.delta_secs();
     let body = &tuning.body;
+    // Les gestes sont décrits face au sud, puis tournés vers là où il regarde.
+    let facing = Quat::from_rotation_y(spec.heading.to_radians());
     for (mut stance, mut transform) in &mut giants {
         let elapsed = encounter.elapsed;
         let mut walking = false;
@@ -825,7 +887,8 @@ fn pose(
                 let t = smooth(elapsed / body.rise_seconds);
                 stance.at.y = (-body.hidden_depth).lerp(-body.wading_depth, t);
                 // Il se hisse en s'appuyant sur les ruines du front de mer.
-                let rim = Vec3::new(stance.at.x + 6.0, 0.0, spec.advances.y + 21.0);
+                let rim = Vec3::new(stance.at.x, 0.0, spec.advances.y)
+                    + facing * Vec3::new(6.0, 0.0, 21.0);
                 hands[1] = Some((rim + Vec3::Y * 16.0 * (1.0 - smooth(elapsed / 0.5)), 12.0));
                 bow = 0.75 * (1.0 - smooth((elapsed - 2.2) / 2.0));
             }
@@ -842,8 +905,14 @@ fn pose(
                 if encounter.reeling > 0.0 {
                     bow = 0.55 + 0.1 * (elapsed * 2.1).sin();
                     gills = 1.0;
-                    hands = [Some((stance.shoulder(0) + Vec3::new(-4.0, -6.0, 12.0), 4.0)); 2];
-                    hands[1] = Some((stance.shoulder(1) + Vec3::new(4.0, -6.0, 12.0), 4.0));
+                    hands = [Some((
+                        stance.shoulder(0) + facing * Vec3::new(-4.0, -6.0, 12.0),
+                        4.0,
+                    )); 2];
+                    hands[1] = Some((
+                        stance.shoulder(1) + facing * Vec3::new(4.0, -6.0, 12.0),
+                        4.0,
+                    ));
                 } else if let Some(attack) = &encounter.attack
                     && let Some(rules) = tuning.attacks.get(&attack.kind)
                 {
@@ -865,9 +934,9 @@ fn pose(
                         }
                         AttackKind::Hurl => {
                             // Il ramasse, arme le bras, puis jette à chaque départ.
-                            let scoop = stance.hand_rest(hand) + Vec3::new(0.0, 0.0, 3.0);
-                            let high = stance.shoulder(hand) + Vec3::new(0.0, 17.0, -9.0);
-                            let thrown = stance.shoulder(hand) + Vec3::new(0.0, 2.0, 30.0);
+                            let scoop = stance.hand_rest(hand) + facing * Vec3::Z * 3.0;
+                            let high = stance.shoulder(hand) + facing * Vec3::new(0.0, 17.0, -9.0);
+                            let thrown = stance.shoulder(hand) + facing * Vec3::new(0.0, 2.0, 30.0);
                             let released = attack
                                 .strikes
                                 .iter()
@@ -885,7 +954,7 @@ fn pose(
                             let target = attack.strikes.first();
                             if let Some(strike) = target.filter(|_| now < hold + rules.hold) {
                                 let left = strike.lands - now;
-                                let raised = strike.at + Vec3::new(0.0, 24.0, -6.0);
+                                let raised = strike.at + facing * Vec3::new(0.0, 24.0, -6.0);
                                 // La chute est brève : la main doit toucher le sol à l'instant dit.
                                 hands[hand] = Some(if left > 0.28 {
                                     (raised, 7.0)
@@ -894,7 +963,8 @@ fn pose(
                                 });
                                 bow = if left > 0.28 { 0.35 } else { 0.85 };
                             } else if now < hold {
-                                let high = stance.shoulder(hand) + Vec3::new(0.0, 12.0, 14.0);
+                                let high =
+                                    stance.shoulder(hand) + facing * Vec3::new(0.0, 12.0, 14.0);
                                 hands[hand] = Some((high, 4.0));
                             }
                         }
@@ -928,7 +998,7 @@ fn pose(
             .filter(|player| !player.3.is_dead())
             .min_by_key(|player| *player.0);
         if let Some((_, at, ..)) = prey {
-            let sight = at.0 - stance.at;
+            let sight = facing.inverse() * (at.0 - stance.at);
             let toward = f32::atan2(sight.x, sight.z).clamp(-0.4, 0.4);
             // Il souffle de face : de trois quarts, sa gueule serait derrière les façades.
             let blows = (encounter.attack.as_ref()).is_some_and(|a| a.kind == AttackKind::Blast);
@@ -937,7 +1007,9 @@ fn pose(
             } else {
                 (body.turned.to_radians(), 0.7)
             };
-            stance.yaw.smooth_nudge(&(toward + turned), rate, dt);
+            stance
+                .yaw
+                .smooth_nudge(&(spec.heading.to_radians() + toward + turned), rate, dt);
         }
 
         if walking {

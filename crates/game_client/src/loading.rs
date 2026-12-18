@@ -5,6 +5,7 @@ use bevy_asset_loader::prelude::*;
 use game_core::{
     AppState,
     combat::WeaponCatalog,
+    director::DirectorTuning,
     enemies::EnemyCatalog,
     inventory::ItemCatalog,
     level::LevelData,
@@ -45,6 +46,7 @@ impl Plugin for LoadingPlugin {
                 publish::<ItemCatalog>,
                 publish::<EnemyCatalog>,
                 publish::<MonsterTuning>,
+                publish::<DirectorTuning>,
                 publish_level.run_if(plays_a_level),
                 publish::<CameraTuning>,
                 publish::<Bindings>,
@@ -66,10 +68,14 @@ struct TuningAssets {
     enemies: Handle<EnemyCatalog>,
     #[asset(path = "data/main.monster.ron")]
     monster: Handle<MonsterTuning>,
+    #[asset(path = "data/main.director.ron")]
+    director: Handle<DirectorTuning>,
     #[asset(path = "levels/hospital.level.ron")]
     hospital: Handle<LevelData>,
     #[asset(path = "levels/street.level.ron")]
     street: Handle<LevelData>,
+    #[asset(path = "levels/avenue.level.ron")]
+    avenue: Handle<LevelData>,
     #[asset(path = "data/main.camera.ron")]
     camera: Handle<CameraTuning>,
     #[asset(path = "data/default.bindings.ron")]
@@ -80,7 +86,10 @@ struct TuningAssets {
 
 /// Les scènes de test construisent leur propre décor.
 fn plays_a_level(options: Res<LaunchOptions>) -> bool {
-    matches!(options.scene.as_deref(), None | Some("hospital" | "street"))
+    matches!(
+        options.scene.as_deref(),
+        None | Some("hospital" | "street" | "avenue")
+    )
 }
 
 /// Niveau où l'on arrive, celui de la partie reprise, ou celui demandé au lancement.
@@ -100,7 +109,7 @@ fn publish_level(
         .or_else(|| restore.map(|restore| restore.0.level.clone()))
         .or_else(|| options.scene.clone())
         .unwrap_or_else(|| "hospital".to_owned());
-    let found = [&handles.hospital, &handles.street]
+    let found = [&handles.hospital, &handles.street, &handles.avenue]
         .into_iter()
         .filter_map(|handle| levels.get(handle))
         .find(|level| level.name == wanted);
@@ -130,6 +139,7 @@ tuning!(
     ItemCatalog => items,
     EnemyCatalog => enemies,
     MonsterTuning => monster,
+    DirectorTuning => director,
     CameraTuning => camera,
     Bindings => bindings,
     MusicTuning => music,

@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AppState, NetId,
     combat::{Health, Weapon, WeaponKind},
+    director::Director,
     enemies::{self, Body, Brain, Climb, Enemy, EnemyState, SpawnIndex},
     interaction::{Container, NetIds, Pickup},
-    inventory::{Inventory, Stash},
+    inventory::Inventory,
     level::{Block, Door, LevelCompleted, LevelData, LevelSystems, Lock, Reinforcements},
     monster::{Encounter, MonsterPhase, Wounds},
     player::{Facing, Lamp, PlayerId, PlayerTuning, Vitals},
@@ -19,7 +20,7 @@ use crate::{
 };
 
 /// À augmenter quand une ancienne sauvegarde ne doit plus être reprise.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 pub struct SavePlugin;
 
@@ -204,8 +205,8 @@ pub struct SaveGame {
     phase: MonsterPhase,
     wounds: Wounds,
     encounter: Encounter,
+    director: Director,
     ids: NetIds,
-    stash: Stash,
     players: Vec<PlayerRecord>,
     doors: Vec<(NetId, Lock, bool)>,
     pickups: Vec<(NetId, Pickup, Vec3)>,
@@ -282,8 +283,8 @@ fn revive(commands: &mut Commands, player: &PlayerRecord) {
 pub struct Passage {
     pub level: String,
     players: Vec<PlayerRecord>,
-    stash: Stash,
     wounds: Wounds,
+    director: Director,
 }
 
 /// Sortie atteinte : niveau suivant, ou fin de la partie.
@@ -291,8 +292,7 @@ fn leave(
     mut commands: Commands,
     mut done: MessageReader<LevelCompleted>,
     level: Res<LevelData>,
-    stash: Res<Stash>,
-    wounds: Res<Wounds>,
+    (wounds, director): (Res<Wounds>, Res<Director>),
     players: Query<PlayerState>,
     mut next: ResMut<NextState<AppState>>,
 ) {
@@ -306,8 +306,8 @@ fn leave(
     commands.insert_resource(Passage {
         level: following.clone(),
         players: record(&players),
-        stash: stash.clone(),
         wounds: wounds.clone(),
+        director: director.clone(),
     });
     next.set(AppState::Loading);
 }
@@ -318,9 +318,11 @@ fn arrive(
     level: Res<LevelData>,
     tuning: Res<PlayerTuning>,
     mut wounds: ResMut<Wounds>,
+    mut director: ResMut<Director>,
 ) {
     *wounds = passage.wounds.clone();
-    commands.insert_resource(passage.stash.clone());
+    *director = passage.director.clone();
+    director.change_zone();
     for (rank, player) in passage.players.iter().enumerate() {
         // Côte à côte, pour ne pas naître l'un dans l'autre.
         let start = level.start.at + Vec2::X * rank as f32;
@@ -350,10 +352,14 @@ struct EnemyRecord {
 fn save(
     mut requests: MessageReader<SaveRequested>,
     level: Res<LevelData>,
-    (phase, wounds, encounter): (Res<MonsterPhase>, Res<Wounds>, Res<Encounter>),
+    (phase, wounds, encounter, director): (
+        Res<MonsterPhase>,
+        Res<Wounds>,
+        Res<Encounter>,
+        Res<Director>,
+    ),
     rng: Res<GameRng>,
     ids: Res<NetIds>,
-    stash: Res<Stash>,
     (reinforcements, checkpoints): (Res<Reinforcements>, Res<Checkpoints>),
     mut slot: ResMut<SaveSlot>,
     players: Query<PlayerState>,
@@ -383,8 +389,8 @@ fn save(
                 phase: *phase,
                 wounds: wounds.clone(),
                 encounter: encounter.clone(),
+                director: director.clone(),
                 ids: ids.clone(),
-                stash: stash.clone(),
                 players: record(&players),
                 doors: doors.iter().map(|(id, d)| (*id, d.lock, d.open)).collect(),
                 pickups: pickups
@@ -452,6 +458,7 @@ fn restore(
     mut phase: ResMut<MonsterPhase>,
     mut wounds: ResMut<Wounds>,
     mut encounter: ResMut<Encounter>,
+    mut director: ResMut<Director>,
     mut doors: Query<(&NetId, &mut Door)>,
     mut containers: Query<(&NetId, &mut Container)>,
     mut blocks: Query<(Entity, &NetId, &mut Block)>,
@@ -463,8 +470,8 @@ fn restore(
     *phase = game.phase;
     *wounds = game.wounds.clone();
     *encounter = game.encounter.clone();
+    *director = game.director.clone();
     commands.insert_resource(game.ids.clone());
-    commands.insert_resource(game.stash.clone());
     commands.insert_resource(game.reinforcements.clone());
     commands.insert_resource(game.checkpoints.clone());
     for (entity, id, mut block) in &mut blocks {

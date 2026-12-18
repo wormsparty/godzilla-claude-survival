@@ -8,7 +8,7 @@ use bevy::{
 };
 use game_core::{
     AppState,
-    interaction::{Chest, Container, Pickup},
+    interaction::{Container, Pickup},
     inventory::ItemKind,
     level::{Door, LevelData, LevelSystems, Lock, PropKind, PropSpec, safe_door},
     player::{Facing, Lamp, PlayerId, PlayerTuning, Vitals},
@@ -654,7 +654,10 @@ fn dress_pickups(
                 (v(0.0, 0.1, 0.0), v(0.13, 0.05, 0.161), 0.2),
                 (v(0.0, 0.22, 0.0), v(0.12, 0.04, 0.03), 0.3),
             ],
-            ItemKind::PharmacyKey | ItemKind::StairsBadge | ItemKind::StationKey => &[
+            ItemKind::PharmacyKey
+            | ItemKind::StairsBadge
+            | ItemKind::StationKey
+            | ItemKind::MetroKey => &[
                 (v(0.0, 0.012, 0.0), v(0.1, 0.02, 0.15), 2.3),
                 (v(0.0, 0.02, -0.03), v(0.06, 0.012, 0.04), 0.2),
             ],
@@ -729,7 +732,6 @@ fn dress_furniture(
     mut commands: Commands,
     mut kit: InkKit,
     containers: Query<Entity, Added<Container>>,
-    chests: Query<Entity, Added<Chest>>,
 ) {
     let v = Vec3::new;
     for entity in &containers {
@@ -762,26 +764,6 @@ fn dress_furniture(
                     drawer.spawn((handle, dark, Transform::from_xyz(0.0, 0.0, -0.03)));
                 });
         });
-    }
-    for entity in &chests {
-        let s = Chest::SIZE;
-        build(
-            &mut commands,
-            &mut kit,
-            entity,
-            &[
-                (v(0.0, 0.24, 0.0), v(s.x, 0.48, s.z), 0.75, 0.0),
-                (v(0.0, 0.59, 0.0), v(s.x + 0.04, 0.2, s.z + 0.04), 1.25, 0.0),
-                (v(-0.35, 0.4, 0.0), v(0.08, 0.64, s.z + 0.06), 0.25, 0.0),
-                (v(0.35, 0.4, 0.0), v(0.08, 0.64, s.z + 0.06), 0.25, 0.0),
-                (
-                    v(0.0, 0.48, -s.z / 2.0 - 0.03),
-                    v(0.14, 0.14, 0.03),
-                    1.0,
-                    0.8,
-                ),
-            ],
-        );
     }
 }
 

@@ -409,7 +409,7 @@ fn object_sounds(
         let (sound, volume) = match event.outcome {
             Outcome::Took(_) => (&sounds.pickup, -5.0),
             Outcome::Full(_) | Outcome::Locked(_) | Outcome::Bolted => (&sounds.door_locked, -5.0),
-            Outcome::Searched(_) | Outcome::ChestOpened => (&sounds.container, -5.0),
+            Outcome::Searched(_) => (&sounds.container, -5.0),
             Outcome::DoorOpened => (&sounds.door_open, -5.0),
             Outcome::DoorClosed => (&sounds.door_close, -5.0),
             Outcome::Unlocked(_) | Outcome::Unbolted => (&sounds.door_unlock, -3.0),

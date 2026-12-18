@@ -12,9 +12,7 @@ use game_core::{
     combat::{DamageDealt, Health, PlayerHurt, Weapon, WeaponCatalog, WeaponKind},
     enemies::{Body, Brain, Enemy, EnemyCatalog, EnemyKind, EnemyState, Noise, SpawnIndex},
     interaction::{Interacted, Outcome, Pickup},
-    inventory::{
-        Inventory, InventoryAction, InventoryRequest, ItemCatalog, ItemKind, Stack, Stash,
-    },
+    inventory::{Inventory, InventoryAction, InventoryRequest, ItemCatalog, ItemKind, Stack},
     level::{Door, LevelData, Lock},
     monster::{MonsterPhase, RequestMonsterPhase},
     navigation::{self, Navigation},
@@ -308,7 +306,6 @@ fn every_item_enemy_and_container_is_reachable() {
         .iter()
         .map(|item| (item.at.xz(), 1.4))
         .chain(level.containers.iter().map(|c| (c.place.at, 1.3)))
-        .chain(level.chests.iter().map(|c| (c.at, 1.4)))
         .chain(level.enemies.iter().map(|e| (e.place.at, 0.05)));
     for (spot, reach) in spots {
         let close = (0..16)
@@ -319,7 +316,8 @@ fn every_item_enemy_and_container_is_reachable() {
     }
 }
 
-/// Critère de M3 : les munitions trouvées ne suffisent pas à tout tuer.
+/// Critère de M3 : les munitions trouvées ne suffisent pas à tout tuer. La part est comptée avec
+/// une précision ordinaire : quatre balles de pistolet sur dix se perdent.
 #[test]
 fn ammunition_covers_about_sixty_percent_of_the_enemies() {
     let (level, items, weapons, enemies) = (level(), items(), weapons(), enemies());
@@ -328,10 +326,10 @@ fn ammunition_covers_about_sixty_percent_of_the_enemies() {
         spec.damage * spec.pellets as f32 * accuracy
     };
     let rounds = |stack: &Stack| match stack.item {
-        ItemKind::Pistol => stack.charge as f32 * per_round(WeaponKind::Pistol, 0.8),
-        ItemKind::PistolAmmo => stack.count as f32 * per_round(WeaponKind::Pistol, 0.8),
-        ItemKind::Shotgun => stack.charge as f32 * per_round(WeaponKind::Shotgun, 0.65),
-        ItemKind::Shells => stack.count as f32 * per_round(WeaponKind::Shotgun, 0.65),
+        ItemKind::Pistol => stack.charge as f32 * per_round(WeaponKind::Pistol, 0.6),
+        ItemKind::PistolAmmo => stack.count as f32 * per_round(WeaponKind::Pistol, 0.6),
+        ItemKind::Shotgun => stack.charge as f32 * per_round(WeaponKind::Shotgun, 0.5),
+        ItemKind::Shells => stack.count as f32 * per_round(WeaponKind::Shotgun, 0.5),
         _ => 0.0,
     };
     let visible: f32 = level
@@ -361,7 +359,7 @@ fn ammunition_covers_about_sixty_percent_of_the_enemies() {
         })
         .sum();
     let share = (visible + hidden) / needed;
-    assert!((0.5..=0.7).contains(&share), "part couverte : {share:.2}");
+    assert!((0.55..=0.7).contains(&share), "part couverte : {share:.2}");
 }
 
 #[test]
@@ -566,7 +564,7 @@ fn only_a_lone_player_can_pause() {
 }
 
 #[test]
-fn the_chest_is_shared_and_needs_to_be_close() {
+fn a_dropped_item_can_be_taken_back() {
     let mut run = Run::quiet();
     let bandage = Stack {
         item: ItemKind::Bandage,
@@ -574,28 +572,15 @@ fn the_chest_is_shared_and_needs_to_be_close() {
         charge: 0,
     };
     run.set::<Inventory>(|bag| assert!(bag.add(bandage, &items()).is_none()));
-    let ask = |run: &mut Run, action| {
+    for slot in [0, 1] {
         run.app.world_mut().write_message(InventoryRequest {
             player: PlayerId(0),
-            action,
+            action: InventoryAction::Drop(slot),
         });
         run.run(0.05);
-    };
-    ask(&mut run, InventoryAction::Store(1));
-    assert!(
-        run.app.world().resource::<Stash>().0.is_empty(),
-        "trop loin"
-    );
-    run.teleport(18.6, 20.2);
-    ask(&mut run, InventoryAction::Store(0));
+    }
     assert_eq!(run.count(ItemKind::Pistol), 1, "arme en main refusée");
-    ask(&mut run, InventoryAction::Store(1));
-    assert_eq!(run.app.world().resource::<Stash>().0.len(), 1);
     assert_eq!(run.count(ItemKind::Bandage), 0);
-    ask(&mut run, InventoryAction::Withdraw(0));
-    assert_eq!(run.count(ItemKind::Bandage), 1);
-    // Jeté au sol, un objet peut être repris.
-    ask(&mut run, InventoryAction::Drop(1));
     let world = run.app.world_mut();
     let mut pickups = world.query::<&Pickup>();
     assert!(pickups.iter(world).any(|p| p.0.item == ItemKind::Bandage));

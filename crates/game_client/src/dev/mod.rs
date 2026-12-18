@@ -16,6 +16,7 @@ use game_core::{
 use crate::{platform, render::PaletteBlend};
 
 mod autopilot;
+mod director;
 mod range;
 mod scenes;
 
@@ -35,6 +36,8 @@ pub struct LaunchOptions {
     pub cycle: Option<f32>,
     /// Fige le mélange de palettes.
     pub blend: Option<f32>,
+    /// Avance accordée à l'horloge du directeur, en secondes.
+    pub skip: f32,
     /// Décale la caméra de la scène, pour comparer deux points de vue.
     pub camera_offset: Vec3,
     /// Actions tenues par le pilote automatique, voir `autopilot`.
@@ -60,6 +63,7 @@ impl Plugin for DevPlugin {
                 RenderDiagnosticsPlugin,
                 scenes::ScenesPlugin,
                 autopilot::AutopilotPlugin,
+                director::DirectorPanelPlugin,
             ))
             .add_systems(OnEnter(AppState::InGame), apply_launch_options)
             .add_systems(OnEnter(AppState::InGame), restart_count.run_if(run_once))
