@@ -49,8 +49,8 @@
       addEventListener("pointerdown", () => document.getElementById("credits").remove(), { once: true });
     }).observe(document.body, { childList: true, subtree: true });
 
-    if (!navigator.gpu) {
-      fail("Ce jeu a besoin de WebGPU, absent de ce navigateur. Essayez une version récente de Chrome ou d'Edge.");
+    if (!document.createElement("canvas").getContext("webgl2")) {
+      fail("Ce jeu a besoin de WebGL2, absent ou désactivé dans ce navigateur. Vérifiez que l'accélération graphique est activée.");
     } else {
       try {
         const { default: init } = await import("./game.js");

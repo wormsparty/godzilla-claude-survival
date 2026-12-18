@@ -14,7 +14,7 @@ use rand_pcg::Pcg32;
 use super::{LaunchOptions, giant, range};
 use crate::camera::ShoulderCamera;
 use crate::render::{
-    InkCamera, InkMaterial, InkParams, InkStyle, PaletteBlend, StyleAssets,
+    InkCamera, InkMaterial, InkParams, InkStyle, PaletteBlend, StyleAssets, WEBGL2,
     ink_material::HatchTexture,
 };
 
@@ -102,7 +102,7 @@ fn spawn_scene(
             ..default()
         },
         CascadeShadowConfigBuilder {
-            num_cascades: 4,
+            num_cascades: if WEBGL2 { 1 } else { 4 },
             first_cascade_far_bound: 12.0,
             maximum_distance: 260.0,
             ..default()
@@ -111,13 +111,16 @@ fn spawn_scene(
         Transform::default().looking_to(-moon, Vec3::Y),
     ));
     // Contre-jour faible du ciel, pour que les façades ne soient pas toutes noires.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 0.34,
-            ..default()
-        },
-        Transform::default().looking_to(Vec3::new(0.8, -0.5, -0.45), Vec3::Y),
-    ));
+    // En WebGL2, une seconde lumière directionnelle prendrait la place de la lune.
+    if !WEBGL2 {
+        commands.spawn((
+            DirectionalLight {
+                illuminance: 0.34,
+                ..default()
+            },
+            Transform::default().looking_to(Vec3::new(0.8, -0.5, -0.45), Vec3::Y),
+        ));
+    }
     let projection = crate::camera::lens();
     match view {
         Some(mut view) => {

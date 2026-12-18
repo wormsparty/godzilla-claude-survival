@@ -22,6 +22,6 @@ bevy_asset_loader.workspace = true
 serde.workspace = true
 ron.workspace = true
 
-# WebGPU est la seule cible web prévue (voir AGENTS.md, section 7).
+# WebGL2 est la cible web (voir AGENTS.md, section 7).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-bevy = { workspace = true, features = ["webgpu"] }
+bevy = { workspace = true, features = ["webgl2"] }

@@ -23,6 +23,9 @@ pub use palette::PaletteBlend;
 pub use post::{InkCamera, InkPost};
 pub use style::InkStyle;
 
+/// WebGL2 n'accepte qu'une lumière directionnelle, à une cascade, et une lampe ponctuelle à ombres.
+pub const WEBGL2: bool = cfg!(target_arch = "wasm32");
+
 pub struct InkRenderPlugin;
 
 impl Plugin for InkRenderPlugin {

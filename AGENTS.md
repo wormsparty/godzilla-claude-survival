@@ -316,7 +316,7 @@ Modèle prévu : **un joueur héberge et fait autorité**, l'autre se connecte e
 1. `game_core` et `game_client` doivent passer `cargo check --target wasm32-unknown-unknown` **à chaque jalon**.
 2. Pas de `std::fs`, `std::thread`, `std::net` ni `std::time::Instant` hors de `platform/`. Utiliser l'`AssetServer`, les tâches Bevy et `Time`.
 3. Sauvegardes derrière un trait `SaveStorage` : fichiers sur desktop, stockage du navigateur plus tard.
-4. Cible web : **WebGPU**. WebGL2 n'est pas un objectif. Tout effet reposant sur un compute shader doit pouvoir être désactivé.
+4. Cible web : **WebGL2**, décidé avec l'utilisateur le 2026-12-18 à la place de WebGPU, encore désactivé par défaut dans Firefox sous Linux. Limites sur le web : pas de compute shader ni de storage buffer, une seule lumière directionnelle à une cascade, une seule lampe ponctuelle à ombres, et pas d'ombre pour la lampe torche quand la lune en projette (`render::WEBGL2`). Tout effet qui en demande plus doit pouvoir être désactivé.
 5. Sur le web, l'audio et la capture de la souris exigent une action de l'utilisateur : garder un écran « Appuyer pour commencer ».
 6. Surveiller le poids des assets : objectif de 150 Mo au total.
 
@@ -371,7 +371,7 @@ Trois phases, destruction de l'arène, marques des blessures passées, fin et g�
 **Critères :** 30 à 45 min pour une première partie, aucun blocage connu, performance tenue.
 
 ### Plus tard
-- **M9, web :** publication anticipée à la demande de l'utilisateur : `.github/workflows/pages.yml` construit et publie sur GitHub Pages à chaque commit sur `main`, avec la page `web/index.html`. Restent : stockage navigateur, chargement progressif, tests WebGPU.
+- **M9, web :** publication anticipée à la demande de l'utilisateur : `.github/workflows/pages.yml` construit et publie sur GitHub Pages à chaque commit sur `main`, avec la page `web/index.html`. Restent : stockage navigateur, chargement progressif, mesures de performance en WebGL2.
 - **M10, coop P2P :** réplication, salon, reconnexion, réanimation, équilibrage à deux.
 
 ## 9. Vérification

@@ -16,7 +16,7 @@ use crate::{
     camera::{CameraSystems, ShoulderCamera},
     dev::LaunchOptions,
     input::LocalPlayer,
-    render::{InkBatch, InkKit},
+    render::{InkBatch, InkKit, WEBGL2},
 };
 
 pub struct ClientLevelPlugin;
@@ -165,7 +165,7 @@ fn aim_lamps(
 #[derive(Component)]
 struct CastsShadows;
 
-const SHADOWED_LAMPS: usize = 2;
+const SHADOWED_LAMPS: usize = if WEBGL2 { 1 } else { 2 };
 
 fn choose_shadows(
     cameras: Query<&GlobalTransform, With<ShoulderCamera>>,
@@ -294,7 +294,8 @@ fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit)
             ..default()
         },
         CascadeShadowConfigBuilder {
-            num_cascades: 3,
+            // Une cascade unique couvre toute la distance : sinon la lune traverserait les murs.
+            num_cascades: if WEBGL2 { 1 } else { 3 },
             first_cascade_far_bound: 9.0,
             maximum_distance: 50.0,
             ..default()
