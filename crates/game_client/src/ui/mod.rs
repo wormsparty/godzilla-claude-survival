@@ -122,7 +122,7 @@ struct CurrentLocale(Handle<Locale>);
 #[require(Text)]
 pub struct Localized(pub &'static str);
 
-/// La police intégrée à Bevy n'a pas les accents français : on la remplace partout.
+/// La police intégrée à Bevy n'a pas tous les accents, dont celui d'Inès : on la remplace partout.
 /// Intégrée au binaire pour être prête dès l'écran titre, sur le web aussi.
 fn install_font(mut fonts: ResMut<Assets<Font>>) {
     const DATA: &[u8] = include_bytes!("../../../../assets/fonts/noto_sans_medium.ttf");
@@ -132,7 +132,7 @@ fn install_font(mut fonts: ResMut<Assets<Font>>) {
 }
 
 fn load_locale(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(CurrentLocale(assets.load("data/fr.locale.ron")));
+    commands.insert_resource(CurrentLocale(assets.load("data/en.locale.ron")));
 }
 
 fn apply_locale(
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn shipped_locale_is_valid() {
         let locale: Locale =
-            ron::from_str(include_str!("../../../../assets/data/fr.locale.ron")).unwrap();
+            ron::from_str(include_str!("../../../../assets/data/en.locale.ron")).unwrap();
         let catalog: game_core::inventory::ItemCatalog =
             ron::from_str(include_str!("../../../../assets/data/main.items.ron")).unwrap();
         for item in catalog.items.keys() {

@@ -8,8 +8,12 @@ use game_core::{
 };
 
 use crate::{
-    animation::CharacterAssets, audio::SoundAssets, camera::CameraTuning, dev::LaunchOptions,
-    input::Bindings, render::StyleAssets,
+    animation::CharacterAssets,
+    audio::{MusicAssets, MusicTuning, SoundAssets},
+    camera::CameraTuning,
+    dev::LaunchOptions,
+    input::Bindings,
+    render::StyleAssets,
 };
 
 pub struct LoadingPlugin;
@@ -23,6 +27,7 @@ impl Plugin for LoadingPlugin {
                 .load_collection::<StyleAssets>()
                 .load_collection::<CharacterAssets>()
                 .load_collection::<SoundAssets>()
+                .load_collection::<MusicAssets>()
                 .load_collection::<TuningAssets>(),
         )
         .add_systems(
@@ -35,6 +40,7 @@ impl Plugin for LoadingPlugin {
                 publish::<LevelData>.run_if(plays_a_level),
                 publish::<CameraTuning>,
                 publish::<Bindings>,
+                publish::<MusicTuning>,
             ),
         );
     }
@@ -56,6 +62,8 @@ struct TuningAssets {
     camera: Handle<CameraTuning>,
     #[asset(path = "data/default.bindings.ron")]
     bindings: Handle<Bindings>,
+    #[asset(path = "data/main.music.ron")]
+    music: Handle<MusicTuning>,
 }
 
 /// Les scènes de test construisent leur propre décor.
@@ -85,6 +93,7 @@ tuning!(
     LevelData => level,
     CameraTuning => camera,
     Bindings => bindings,
+    MusicTuning => music,
 );
 
 /// La simulation lit ses réglages dans une ressource, sans connaître l'`AssetServer`.

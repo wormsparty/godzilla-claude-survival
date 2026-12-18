@@ -140,6 +140,8 @@ pub struct MovementTuning {
     pub reload_speed: f32,
     pub acceleration: f32,
     pub braking: f32,
+    /// Vitesse à laquelle la trajectoire suit un changement de direction, en degrés par seconde.
+    pub pivot_speed: f32,
     pub turn_speed: f32,
     pub aim_turn_speed: f32,
 }
@@ -594,6 +596,22 @@ fn dodge(
     }
 }
 
+/// Tourne la vitesse vers la direction voulue sans la réduire. Sinon, courir en tournant la caméra
+/// freinerait Inès : la vitesse couperait au plus court entre les deux directions.
+fn pivoted(current: Vec3, wanted: Vec3, limit: f32) -> Vec3 {
+    /// Au-delà, c'est un demi-tour : elle freine et repart.
+    const REVERSAL: f32 = 2.2;
+    if current.length_squared() < 0.01 || wanted.length_squared() < 0.01 {
+        return current;
+    }
+    let angle = current.angle_between(wanted);
+    if angle > REVERSAL {
+        return current;
+    }
+    let side = current.cross(wanted).y.signum();
+    Quat::from_rotation_y(side * angle.min(limit)) * current
+}
+
 fn steer(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
@@ -648,7 +666,9 @@ fn steer(
             } else {
                 movement.braking
             };
-            momentum.0 = momentum.0.move_towards(wanted, rate * time.delta_secs());
+            let pivot = movement.pivot_speed.to_radians() * time.delta_secs();
+            momentum.0 =
+                pivoted(momentum.0, wanted, pivot).move_towards(wanted, rate * time.delta_secs());
         }
         controller.basis = TnuaBuiltinWalk {
             desired_motion: momentum.0,

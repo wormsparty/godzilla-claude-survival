@@ -12,7 +12,7 @@ use game_core::{
     combat::{Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
     inventory::{Inventory, ItemCatalog, ItemKind, Stack},
     level::GameLayer,
-    player::{Dodge, PlayerId, PlayerIntent, PlayerTuning},
+    player::{Dodge, Momentum, PlayerId, PlayerIntent, PlayerTuning},
 };
 
 struct Arena {
@@ -251,4 +251,31 @@ fn bullets_hurt_targets_and_stop_at_walls() {
     let health = |entity| arena.app.world().get::<Health>(entity).unwrap().current;
     assert_eq!(health(exposed), 35.0);
     assert_eq!(health(sheltered), 60.0);
+}
+
+/// Tourner la caméra en courant fait tourner l'intention : la course ne doit pas s'arrêter.
+#[test]
+fn turning_does_not_break_a_sprint() {
+    for degrees_per_second in [90.0f32, 250.0, 600.0] {
+        let mut arena = Arena::new(1);
+        let sprint = arena.tuning().movement.sprint_speed;
+        arena.intend(0, |intent| {
+            intent.movement = Vec2::NEG_Y;
+            intent.sprinting = true;
+        });
+        arena.run(1.0);
+        let mut slowest = f32::MAX;
+        for frame in 1..=90 {
+            let angle = (degrees_per_second * frame as f32 / 60.0).to_radians();
+            arena.intend(0, |intent| {
+                intent.movement = Vec2::from_angle(angle).rotate(Vec2::NEG_Y);
+            });
+            arena.run(1.0 / 60.0);
+            slowest = slowest.min(arena.get::<Momentum>(0).0.length());
+        }
+        assert!(
+            slowest > sprint * 0.95,
+            "{degrees_per_second} degrés/s : elle tombe à {slowest} m/s"
+        );
+    }
 }

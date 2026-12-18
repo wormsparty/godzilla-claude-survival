@@ -32,6 +32,8 @@ pub struct LaunchOptions {
     pub bench: Option<u32>,
     /// Phase du monstre forcée au démarrage.
     pub phase: Option<MonsterPhase>,
+    /// Secondes entre deux passages automatiques à la phase suivante.
+    pub cycle: Option<f32>,
     /// Fige le mélange de palettes.
     pub blend: Option<f32>,
     /// Décale la caméra de la scène, pour comparer deux points de vue.
@@ -40,6 +42,8 @@ pub struct LaunchOptions {
     pub act: Vec<String>,
     /// Orientation de départ de la caméra d'épaule : droite, haut, en degrés.
     pub look: (f32, f32),
+    /// Taille de la fenêtre, en pixels.
+    pub size: Option<(u32, u32)>,
     /// Position de départ du joueur (x, z).
     pub spawn: Vec2,
     /// Nombre de captures successives et images entre deux captures.
@@ -66,7 +70,7 @@ impl Plugin for DevPlugin {
                     (count_frames, automatic_capture)
                         .chain()
                         .run_if(not(in_state(AppState::Loading))),
-                    (shortcuts, benchmark)
+                    (shortcuts, cycle_phases, benchmark)
                         .after(count_frames)
                         .run_if(in_state(AppState::InGame)),
                 ),
@@ -131,6 +135,27 @@ fn shortcuts(
     if keys.just_pressed(KeyCode::F12) {
         let path = PathBuf::from(format!("screenshots/capture-{}.png", frames.0));
         platform::capture_window(&mut commands, path, |_| {});
+    }
+}
+
+fn cycle_phases(
+    options: Res<LaunchOptions>,
+    phase: Res<MonsterPhase>,
+    time: Res<Time>,
+    mut elapsed: Local<f32>,
+    mut requests: MessageWriter<RequestMonsterPhase>,
+) {
+    let Some(period) = options.cycle else {
+        return;
+    };
+    *elapsed += time.delta_secs();
+    if *elapsed >= period {
+        *elapsed = 0.0;
+        info!("phase demandée : {:?}", phase.next());
+        requests.write(RequestMonsterPhase {
+            phase: phase.next(),
+            forced: false,
+        });
     }
 }
 

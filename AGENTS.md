@@ -85,7 +85,7 @@ Perception par vue et ouïe (tir, course, verre). États : repos, enquête, pour
 
 ### Sauvegarde
 
-Manuelle en salle sûre, plus un point de contrôle automatique avant chaque apparition scriptée et avant le combat final. Interdite pendant une apparition. La sauvegarde contient la graine aléatoire et l'état du directeur.
+**À redéfinir avec l'utilisateur**, voir section 7. Intention de départ : manuelle en salle sûre, plus un point de contrôle automatique avant chaque apparition scriptée et avant le combat final. Interdite pendant une apparition. La sauvegarde contient la graine aléatoire et l'état du directeur.
 
 ## 3. Le monstre
 
@@ -172,6 +172,7 @@ Rendu non photoréaliste de type **affiche sérigraphiée à l'encre**. Ce que l
 | Lumière | `#E9E4CF` | `#FFF1C9` |
 
 - **Le vermillon est réservé au monstre.** Il n'apparaît nulle part ailleurs : ni sang, ni interface, ni objets.
+- **Repères des objets à ramasser** : ton `light` de la palette en cours, en aplat, sans couleur dédiée. Choisi par l'utilisateur le 2026-12-18 après essai de jaunes, de rouges et de roses. À adapter si un cas se lit mal.
 - Les objets ramassables et ennemis doivent rester lisibles dans les deux palettes.
 - La bascule se fait en 0,3 à 0,6 s, par exemple comme une encre qui se répand depuis le monstre. Le retour prend 6 à 10 s.
 - La couleur n'est jamais le seul signal : elle s'accompagne toujours du son, du motif de trame et du comportement du monde.
@@ -201,7 +202,7 @@ Rendu non photoréaliste de type **affiche sérigraphiée à l'encre**. Ce que l
 | Décors | Scripts Blender, kit modulaire | Grille de 2 m, pièces réutilisables |
 | Textures d'encre | Générées par script | Hachures, trame, bruit |
 | Effets sonores | Bibliothèques libres et synthèse | Synthèse par `tools/audio/sfx.py`, pistolet enregistré par `tools/audio/gunshot.py` (CC0) et `handling.py` (CC0 et CC-BY) |
-| Musique | Composition originale ou piste à licence compatible | Voir section 6 |
+| Musique | Synthèse par `tools/audio/music.py`, provisoire | Voir section 6. L'utilisateur pourra la remplacer |
 
 **Anatomie de Ressac :** créature marine bipède et voûtée, bras très longs, crête dorsale en lames de corail, branchies lumineuses sur le cou et les flancs, queue en éventail, tête étroite sans ressemblance avec un T. rex.
 
@@ -220,6 +221,14 @@ Règles :
 - Les transitions se calent sur la mesure. Un son d'impact masque l'attente à l'arrivée.
 - Le combat final développe le même thème. Retour au silence à la mort de Ressac.
 - Les sons d'ennemis sont spatialisés et restent prioritaires dans le mixage.
+
+**Musique du monstre, décisions prises au début de M4 :**
+
+- Cinq pistes (`music_drums`, `bass`, `arp`, `lead`, `tension`) de 16 mesures à 117,6 BPM, plus `music_impact`. À ce tempo, un temps dure exactement 22 500 échantillons.
+- `game_client/src/audio/music.rs` lit `MonsterPhase` et applique les mixages de `main.music.ron`. L'arrivée relance le thème sur son premier temps, les autres entrées attendent la mesure.
+- Toutes les pistes jouent en permanence, même muettes. Kira peut les lancer dans deux blocs audio différents : `align` mesure l'écart et le rattrape.
+- **Remplacer la musique** : garder les mêmes noms de fichiers et une longueur identique pour toutes les pistes, puis reporter tempo et nombre de mesures dans `main.music.ron` et dans le test `bars_follow_the_generated_files`.
+- Les mixages « abri » et « fenêtre d'attaque » attendent que la simulation signale ces situations.
 
 ## 7. Architecture technique
 
@@ -275,6 +284,7 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 ### Joueur : décisions prises en M2
 
 - **Faire apparaître un joueur** : poser `PlayerId` et un `Transform`. `game_core` ajoute corps, arme et contrôleur ; `game_client` ajoute le modèle.
+- **Virages** : `steer` fait pivoter la vitesse (`pivot_speed`) avant de l'ajuster. Sans cela, tourner la caméra en courant freinait Inès. Le test `turning_does_not_break_a_sprint` le garantit.
 - **Esquive** : vitesse imposée dans `steer`, et non l'action `Dash` de Tnua, pour régler durée et rétablissement dans les données. Tnua ne gère que l'appui au sol.
 - **Demandes ponctuelles** (`fire`, `reload`, `dodge`) : elles restent vraies dans `PlayerIntent` jusqu'au prochain pas de simulation, qui les consomme. Une pression brève n'est donc jamais perdue.
 - **Visée** : les tirs partent de l'œil d'Inès (`BodyTuning::eye`), vers le point montré par le centre de l'écran. Le client calcule la direction, la simulation ajoute la dispersion.
@@ -289,7 +299,7 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Munitions** : la réserve est ce que contient l'inventaire. `Arsenal` n'existe plus.
 - **Inventaire** : il ne change que par des messages `InventoryRequest`, traités dans `Update` pour fonctionner pendant la pause.
 - **Navigation** : deux maillages, refaits quand une porte change. Le Noyé pousse les portes, le Rampant non. Les salles sûres en sont exclues.
-- **Sauvegarde** : par le dictaphone d'une salle sûre. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
+- **Sauvegarde** : le dictaphone est retiré à la demande de l'utilisateur (2026-12-18), la façon de sauvegarder reste à choisir avec lui. Le moteur reste en place et testé, il suffit d'envoyer `SaveRequested`. D'ici là, une mort fait recommencer la partie. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
 - **Niveaux** : `assets/levels/*.level.ron` décrit murs, portes, meubles, lampes, objets et ennemis. `game_core` pose la simulation, `game_client/src/level` l'habille.
 - **Ennemis provisoires** : formes articulées par code (`creatures/`), en attendant M6. Un corps collé à la caméra est masqué.
 - **Décors fixes** : toujours passer par `InkBatch`, qui les fond par matériau et par secteur. Une lampe à ombres redessine six fois chaque entité. Seules les deux plus proches calculent la leur.
@@ -348,6 +358,7 @@ Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, cla
 Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigation, perception, salle sûre, sauvegarde, HUD.
 **Critères :** boucle complète sur un étage d'hôpital provisoire, où économiser ses munitions est un vrai choix.
 **Vérifié le 2026-12-18 :** étage parcouru du départ à la sortie par une simulation sans fenêtre, munitions suffisantes pour 50 à 70 % des ennemis (test), sauvegarde aller-retour. En jeu, par captures : ramassage, soin, coffre, sauvegarde, reprise, mort puis reprise, écran de fin, Noyé et Rampant. Hôpital, 1080p, RTX 4060 Ti, build de dev : 4,4 à 6,8 ms par image en moyenne, 5 à 11 ms au 99e centile, hors essais calés sur 60 Hz par le compositeur.
+**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. Ouvert : une barre noire qui clignote en bas à droite, caméra contre un mur ou derrière un comptoir, non reproduite. Les ennemis ne lui plaisent pas : modèles définitifs en M6.
 **Reste à valider :** une partie complète manette ou clavier en main, la tension et la rareté ressenties, le rendu des sons à l'oreille. Cocher M3 ensuite.
 
 ### [ ] M4 : Le monstre arrive
@@ -389,8 +400,9 @@ cargo wasm                       vérifie game_core et game_client en WASM
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>` (`hospital`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`.
+- Options de lancement en dev : `--scene <nom>` (`hospital`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra. L'écran de l'utilisateur est un 3440×1440 : vérifier aussi en 21:9.
 - Vérifier une sensation sans clavier : `cargo dev -- --scene test --act aim,fire --frames 6,1 --screenshot <fichier>`. Le pilote automatique passe par les vraies entrées et ne capture pas la souris.
+- Écouter la musique en jeu : `cargo dev -- --scene style --cycle 8`.
 - `--act confirm` valide les menus, pour enchaîner mort et reprise. Changer `XDG_DATA_HOME` isole la sauvegarde pendant un essai.
 - `--bench` : lancer seul et répéter. Une moyenne de 16,67 ms signifie que le compositeur a bridé la cadence, pas que le jeu est lent.
 - Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
@@ -416,7 +428,7 @@ Sous-titres et indications sonores, taille du texte, intensité réglable des se
 ## 12. Règles de travail
 
 - Lire ce fichier en entier avant de coder. Avancer **un jalon à la fois** et garder le jeu lançable.
-- Code et identifiants en anglais, textes du jeu en français dans des fichiers de localisation.
+- Code et identifiants en anglais. Textes du jeu **en anglais**, décidé par l'utilisateur le 2026-12-18 (concision, public international), dans `assets/data/en.locale.ron`. Vocabulaire habituel du genre, sans style littéraire : `Open`, `Handgun Ammo`, `Locked`. Une porte verrouillée affiche aussi `Open`, on découvre le verrou en essayant.
 - Aucune valeur d'équilibrage en dur : `assets/data/`.
 - Pas de `unwrap()` sur des données externes ou des assets. Pas de `unsafe` sans justification écrite.
 - Mettre ce fichier à jour quand une décision change, avec la raison.
@@ -428,6 +440,6 @@ Présents : Rust 1.99.1, cibles `wasm32-unknown-unknown` et `x86_64-pc-windows-g
 
 ### Questions ouvertes
 
-1. **Musique :** composition par l'utilisateur, piste sous licence, ou génération par synthèse ? Un morceau provisoire suffit jusqu'à M4.
-2. **Noms** d'Inès, de Valmer et de Ressac : à confirmer.
+1. **Musique :** synthèse provisoire, décidé avec l'utilisateur le 2026-12-18. Il l'adaptera ou la remplacera plus tard.
+2. **Noms** d'Inès, de Valmer et de Ressac : conservés jusqu'à nouvel ordre, l'utilisateur dira s'il veut en changer.
 3. **Diffusion :** le dépôt est public, donc aucun asset dont la licence interdit de redistribuer les fichiers bruts.

@@ -2,10 +2,13 @@
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-use bevy::{light::CascadeShadowConfigBuilder, prelude::*};
+use bevy::{
+    light::{CascadeShadowConfigBuilder, NotShadowCaster},
+    prelude::*,
+};
 use game_core::{
     AppState,
-    interaction::{Chest, Container, Pickup, Recorder},
+    interaction::{Chest, Container, Pickup},
     inventory::ItemKind,
     level::{Door, LevelData, LevelSystems, Lock, PropKind, PropSpec, safe_door},
     player::{Facing, Lamp, PlayerId, PlayerTuning, Vitals},
@@ -203,6 +206,9 @@ fn flicker(time: Res<Time>, mut lamps: Query<(&Flicker, &mut PointLight)>) {
     }
 }
 
+/// Hauteur de l'étage au-dessus de la rue.
+const STREET_DEPTH: f32 = 14.0;
+
 fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit) {
     let Some(moon) = kit.style().map(|style| style.moon.direction()) else {
         error!("style absent");
@@ -305,15 +311,26 @@ fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit)
     ));
     // La ville, en silhouette derrière les fenêtres.
     let town = kit.ink(0.25, 0.0);
-    for index in 0..22 {
-        let angle = index as f32 / 22.0 * TAU;
-        let wave = (index as f32 * 2.4).sin();
-        let far = Vec3::new(angle.cos(), 0.0, angle.sin()) * (70.0 + 12.0 * wave);
-        let height = 13.0 + 8.0 * (index as f32 * 1.7).sin();
-        let at = Vec3::new(middle.x, height / 2.0 - 14.0, middle.y) + far;
-        let size = Vec3::new(13.0 + 4.0 * wave, height, 12.0);
-        block(at, size, angle, &town);
+    // Deux rangées : la seconde bouche les trous de la première. (nombre, distance, hauteur)
+    for (count, distance, tall) in [(22, 70.0, 13.0), (34, 125.0, 22.0)] {
+        for index in 0..count {
+            let angle = index as f32 / count as f32 * TAU;
+            let wave = (index as f32 * 2.4).sin();
+            let far = Vec3::new(angle.cos(), 0.0, angle.sin()) * (distance + 12.0 * wave);
+            let height = tall + 8.0 * (index as f32 * 1.7).sin();
+            let at = Vec3::new(middle.x, height / 2.0 - STREET_DEPTH, middle.y) + far;
+            let size = Vec3::new(13.0 + 4.0 * wave, height, 12.0);
+            block(at, size, angle, &town);
+        }
     }
+    // Le sol de la rue, jusqu'à l'horizon : sans lui, les immeubles flottent dans le ciel.
+    let street = kit.ink(1.0, 0.0);
+    block(
+        Vec3::new(middle.x, -STREET_DEPTH - 0.5, middle.y),
+        Vec3::new(1600.0, 1.0, 1600.0),
+        0.0,
+        &street,
+    );
     for prop in &level.props {
         add_prop(&mut batch, &mut kit, prop);
     }
@@ -611,7 +628,7 @@ fn dress_pickups(
             ],
             ItemKind::Pistol | ItemKind::Knife => &[(v(0.0, 0.02, 0.0), v(0.22, 0.035, 0.05), 1.4)],
         };
-        let beacon = Mesh3d(kit.meshes.add(Cone::new(0.035, 0.07).mesh().resolution(4)));
+        let beacon = Mesh3d(kit.meshes.add(Cone::new(0.07, 0.15).mesh().resolution(4)));
         commands
             .entity(entity)
             .insert(Visibility::default())
@@ -625,8 +642,10 @@ fn dress_pickups(
                 }
                 parent.spawn((
                     Beacon,
+                    NotShadowCaster,
                     beacon,
-                    kit.ink(0.5, 1.2),
+                    // Assez de lueur pour un aplat du ton clair, sans hachures, même dans le noir.
+                    kit.ink(1.0, 2.0),
                     Transform::default().with_rotation(Quat::from_rotation_x(PI)),
                 ));
             });
@@ -636,7 +655,7 @@ fn dress_pickups(
 fn float_pickups(time: Res<Time>, mut beacons: Query<&mut Transform, With<Beacon>>) {
     let t = time.elapsed_secs();
     for mut transform in &mut beacons {
-        transform.translation.y = 0.42 + 0.03 * (t * 2.2).sin();
+        transform.translation.y = 0.5 + 0.04 * (t * 2.2).sin();
         transform.rotation = Quat::from_rotation_y(t * 1.2) * Quat::from_rotation_x(PI);
     }
 }
@@ -670,7 +689,6 @@ fn dress_furniture(
     mut kit: InkKit,
     containers: Query<Entity, Added<Container>>,
     chests: Query<Entity, Added<Chest>>,
-    recorders: Query<Entity, Added<Recorder>>,
 ) {
     let v = Vec3::new;
     for entity in &containers {
@@ -721,24 +739,6 @@ fn dress_furniture(
                     1.0,
                     0.8,
                 ),
-            ],
-        );
-    }
-    for entity in &recorders {
-        let s = Recorder::SIZE;
-        build(
-            &mut commands,
-            &mut kit,
-            entity,
-            &[
-                (v(0.0, s.y - 0.03, 0.0), v(s.x, 0.06, s.z), 1.1, 0.0),
-                (v(-0.38, 0.37, 0.0), v(0.06, 0.74, s.z - 0.06), 0.5, 0.0),
-                (v(0.38, 0.37, 0.0), v(0.06, 0.74, s.z - 0.06), 0.5, 0.0),
-                // Le dictaphone et ses deux bobines.
-                (v(0.0, s.y + 0.06, 0.0), v(0.38, 0.12, 0.26), 0.35, 0.0),
-                (v(-0.09, s.y + 0.13, 0.0), v(0.13, 0.03, 0.13), 1.8, 0.0),
-                (v(0.09, s.y + 0.13, 0.0), v(0.13, 0.03, 0.13), 1.8, 0.0),
-                (v(0.0, s.y + 0.06, -0.14), v(0.26, 0.05, 0.02), 0.5, 1.2),
             ],
         );
     }

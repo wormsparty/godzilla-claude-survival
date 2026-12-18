@@ -16,7 +16,8 @@ use crate::{
     rng::GameRng,
 };
 
-const FORMAT: u32 = 1;
+/// À augmenter quand une ancienne sauvegarde ne doit plus être reprise.
+const FORMAT: u32 = 2;
 
 pub struct SavePlugin;
 
@@ -94,6 +95,7 @@ impl SaveSlot {
 #[derive(Resource, Clone, Debug)]
 pub struct PendingRestore(pub SaveGame);
 
+/// Rien ne l'envoie encore dans le jeu : la façon de sauvegarder reste à choisir.
 #[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct SaveRequested {
     pub player: PlayerId,

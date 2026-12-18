@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use game_core::{
     AppState,
     combat::{Aim, DamageDealt, Health, KnifeBroke, PlayerHurt, Weapon, WeaponCatalog},
-    interaction::{Chest, Container, Focus, Interacted, Outcome, Pickup, Recorder},
+    interaction::{Chest, Container, Focus, Interacted, Outcome, Pickup},
     inventory::{Inventory, ItemUsed},
-    level::{Door, Lock},
+    level::Door,
     player::{Condition, PlayerId, PlayerIntent, PlayerTuning, Vitals},
     save::{SaveDone, SaveOutcome},
 };
@@ -295,7 +295,6 @@ fn update_prompt(
     doors: Query<&Door>,
     containers: Query<(), With<Container>>,
     chests: Query<(), With<Chest>>,
-    recorders: Query<(), With<Recorder>>,
     mut prompts: Query<(&mut Text, &mut Visibility), With<Prompt>>,
 ) {
     let target = players
@@ -306,21 +305,16 @@ fn update_prompt(
         Some(if let Ok(pickup) = pickups.get(target) {
             let mut name = texts.get(item_key(pickup.0.item));
             if pickup.0.count > 1 {
-                name = format!("{name} x {}", pickup.0.count);
+                name = format!("{name} x{}", pickup.0.count);
             }
             texts.with("hud.take", &name)
         } else if let Ok(door) = doors.get(target) {
-            texts.get(match (door.open, door.lock) {
-                (true, _) => "hud.close",
-                (false, Lock::Free) => "hud.open",
-                (false, _) => "hud.unlock",
-            })
+            // Rien n'annonce une porte verrouillée : on l'apprend en essayant.
+            texts.get(if door.open { "hud.close" } else { "hud.open" })
         } else if containers.contains(target) {
             texts.get("hud.search")
         } else if chests.contains(target) {
             texts.get("hud.chest")
-        } else if recorders.contains(target) {
-            texts.get("hud.save")
         } else {
             return None;
         })

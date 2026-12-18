@@ -10,7 +10,7 @@ use crate::{
     AppState, NetId,
     data::RonAssetPlugin,
     enemies::{self, EnemyKind},
-    interaction::{Chest, Container, Interactable, NetIds, Pickup, Recorder},
+    interaction::{Chest, Container, Interactable, NetIds, Pickup},
     inventory::{ItemKind, Stack, Stash},
     navigation::{self, Navigation},
     player::{PlayerId, Vitals},
@@ -125,7 +125,6 @@ pub struct LevelData {
     pub props: Vec<PropSpec>,
     pub lamps: Vec<LampSpec>,
     pub chests: Vec<Placement>,
-    pub recorders: Vec<Placement>,
     pub items: Vec<ItemSpot>,
     pub containers: Vec<ContainerSpec>,
     pub enemies: Vec<EnemySpot>,
@@ -290,7 +289,6 @@ impl LevelData {
             .iter()
             .map(|c| (&c.place, Container::SIZE))
             .chain(self.chests.iter().map(|c| (c, Chest::SIZE)))
-            .chain(self.recorders.iter().map(|r| (r, Recorder::SIZE)))
             .map(|(place, size)| Shape {
                 center: Vec3::new(place.at.x, size.y / 2.0, place.at.y),
                 size,
@@ -384,7 +382,6 @@ const DOORS: u32 = 1;
 const ITEMS: u32 = 2;
 const CONTAINERS: u32 = 3;
 const CHESTS: u32 = 4;
-const RECORDERS: u32 = 5;
 const ENEMIES: u32 = 6;
 
 pub fn enemy_id(index: usize) -> NetId {
@@ -487,13 +484,6 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
             Chest,
             level_id(CHESTS, index),
             furniture(place, Chest::SIZE),
-        ));
-    }
-    for (index, place) in level.recorders.iter().enumerate() {
-        commands.spawn((
-            Recorder,
-            level_id(RECORDERS, index),
-            furniture(place, Recorder::SIZE),
         ));
     }
     let mut waiting = Vec::new();

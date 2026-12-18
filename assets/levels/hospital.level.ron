@@ -126,7 +126,6 @@
         (at: (18.0, 7.0), power: 1.2),
     ],
     chests: [(at: (19.0, 21.3))],
-    recorders: [(at: (15.6, 21.4))],
     items: [
         // Hauteur comprise : (x, y, z).
         (stack: (item: PistolAmmo, count: 3), at: (2.2, 0.65, 21.5)),

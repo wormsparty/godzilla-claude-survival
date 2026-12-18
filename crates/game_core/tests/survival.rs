@@ -19,7 +19,7 @@ use game_core::{
     monster::{MonsterPhase, RequestMonsterPhase},
     navigation::{self, Navigation},
     player::{Dodge, PlayerId, PlayerIntent, PlayerTuning, RequestPause, Vitals},
-    save::{PendingRestore, SaveDone, SaveOutcome, SaveSlot},
+    save::{PendingRestore, SaveDone, SaveOutcome, SaveRequested, SaveSlot},
 };
 
 fn level() -> LevelData {
@@ -308,7 +308,6 @@ fn every_item_enemy_and_container_is_reachable() {
         .map(|item| (item.at.xz(), 1.4))
         .chain(level.containers.iter().map(|c| (c.place.at, 1.3)))
         .chain(level.chests.iter().map(|c| (c.at, 1.4)))
-        .chain(level.recorders.iter().map(|c| (c.at, 1.4)))
         .chain(level.enemies.iter().map(|e| (e.place.at, 0.05)));
     for (spot, reach) in spots {
         let close = (0..16)
@@ -624,7 +623,11 @@ fn saving_restores_the_same_game() {
             .world()
             .resource::<Messages<SaveDone>>()
             .get_cursor_current();
-        run.use_at(Vec2::new(15.6, 21.4));
+        run.app.world_mut().write_message(SaveRequested {
+            player: PlayerId(0),
+        });
+        // Deux images : la réponse est écrite, et pas encore effacée.
+        run.run(2.0 / 60.0);
         cursor
             .read(run.app.world().resource::<Messages<SaveDone>>())
             .next()

@@ -1,4 +1,4 @@
-//! Interagir : ramasser, fouiller, ouvrir, déverrouiller, sauvegarder.
+//! Interagir : ramasser, fouiller, ouvrir, déverrouiller.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -12,7 +12,6 @@ use crate::{
     level::{Door, GameLayer, Lock},
     player::{Dodge, PlayerId, PlayerIntent, PlayerSystems, PlayerTuning, Vitals},
     rng::GameRng,
-    save::SaveRequested,
 };
 
 pub struct InteractionPlugin;
@@ -73,15 +72,6 @@ pub struct Chest;
 
 impl Chest {
     pub const SIZE: Vec3 = Vec3::new(1.2, 0.7, 0.6);
-}
-
-/// Dictaphone : Inès y laisse un rapport, et la partie est sauvegardée.
-#[derive(Component, Clone, Copy, Debug)]
-#[require(Interactable)]
-pub struct Recorder;
-
-impl Recorder {
-    pub const SIZE: Vec3 = Vec3::new(0.9, 0.8, 0.55);
 }
 
 /// Objet que ce joueur toucherait en appuyant sur « interagir ».
@@ -186,11 +176,9 @@ fn interact(
     mut containers: Query<&mut Container>,
     mut doors: Query<&mut Door>,
     chests: Query<(), With<Chest>>,
-    recorders: Query<(), With<Recorder>>,
     bodies: Query<&Position, Or<(With<Enemy>, With<PlayerId>)>>,
     mut done: MessageWriter<Interacted>,
     mut noises: MessageWriter<Noise>,
-    mut saves: MessageWriter<SaveRequested>,
 ) {
     let mut ordered: Vec<_> = players.iter_mut().collect();
     ordered.sort_by_key(|player| *player.0);
@@ -284,9 +272,6 @@ fn interact(
         } else if chests.contains(target) {
             Outcome::ChestOpened
         } else {
-            if recorders.contains(target) {
-                saves.write(SaveRequested { player: *id });
-            }
             continue;
         };
         done.write(Interacted {

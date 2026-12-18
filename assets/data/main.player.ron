@@ -15,6 +15,8 @@
         reload_speed: 1.6,
         acceleration: 16.0,
         braking: 22.0,
+        // Virage sans perte de vitesse, en degrés par seconde.
+        pivot_speed: 900.0,
         turn_speed: 600.0,
         aim_turn_speed: 1100.0,
     ),

@@ -216,7 +216,7 @@ fn amount(stack: &Stack, weapons: &WeaponCatalog) -> String {
     {
         Some(spec) => format!("{} / {}", stack.charge, spec.magazine),
         None if stack.item == ItemKind::Knife => format!("{}", stack.charge),
-        None if stack.count > 1 => format!("x {}", stack.count),
+        None if stack.count > 1 => format!("x{}", stack.count),
         None => String::new(),
     }
 }

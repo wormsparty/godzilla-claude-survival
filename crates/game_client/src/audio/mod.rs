@@ -1,4 +1,4 @@
-//! Audio par `bevy_kira_audio`. Musique en pistes synchronisées à partir de M4.
+//! Audio par `bevy_kira_audio`. La musique du monstre est dans `music`.
 
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
@@ -25,12 +25,16 @@ use crate::{
     ui::MenuSound,
 };
 
+mod music;
+
+pub use music::{MusicAssets, MusicTuning};
+
 pub struct ClientAudioPlugin;
 
 impl Plugin for ClientAudioPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Acoustics>();
-        app.add_plugins(bevy_kira_audio::AudioPlugin)
+        app.add_plugins((bevy_kira_audio::AudioPlugin, music::MusicPlugin))
             .add_systems(
                 Update,
                 (

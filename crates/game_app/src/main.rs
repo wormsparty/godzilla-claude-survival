@@ -14,13 +14,15 @@ Options :
   --screenshot <fichier>     enregistre une capture puis quitte
   --bench <images>           mesure le temps par image puis quitte
   --phase <omen|arrival|rampage|retreat>
+  --cycle <secondes>         passe à la phase suivante du monstre à cet intervalle
   --blend <0..1>             fige le mélange de palettes
   --camera-offset <x,y,z>    décale la caméra de la scène
   --frames <n,écart>         plusieurs captures, espacées de ce nombre d'images
   --act <a,b,...>            tient des actions : forward back left right aim fire reload sprint dodge
-                             interact heal lamp swap inventory pause ; confirm valide les menus
+                             interact heal lamp swap inventory pause turn ; confirm valide les menus
   --look <droite,haut>       oriente la caméra d'épaule, en degrés
-  --spawn <x,z>              place le joueur";
+  --spawn <x,z>              place le joueur
+  --size <largeur,hauteur>   taille de la fenêtre, par exemple 3440,1440";
 
 /// Au-delà, les fils passent leur temps à se réveiller pour des tâches minuscules, souvent sur
 /// des cœurs lents : sur un i7-14700F, l'hôpital prend 24 ms par image avec 28 fils et 7 ms avec 6.
@@ -52,7 +54,7 @@ fn main() -> ExitCode {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "Ressac".into(),
-                        resolution: (1920, 1080).into(),
+                        resolution: arguments.launch.size.unwrap_or((1920, 1080)).into(),
                         // Sur le web, le jeu remplit la page. Sans effet ailleurs.
                         fit_canvas_to_parent: true,
                         present_mode: if arguments.launch.bench.is_some() {
@@ -94,6 +96,7 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
             "--screenshot" => launch.screenshot = Some(PathBuf::from(value)),
             "--bench" => launch.bench = Some(number(&name, &value)?),
             "--blend" => launch.blend = Some(number(&name, &value)?),
+            "--cycle" => launch.cycle = Some(number::<f32>(&name, &value)?.max(0.1)),
             "--phase" => {
                 launch.phase = Some(match value.as_str() {
                     "omen" => MonsterPhase::Omen,
@@ -115,6 +118,10 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
             "--look" => {
                 let [right, up] = numbers(&name, &value)?;
                 launch.look = (right, up);
+            }
+            "--size" => {
+                let [width, height] = numbers::<u32, 2>(&name, &value)?;
+                launch.size = Some((width.max(1), height.max(1)));
             }
             "--spawn" => {
                 let [x, z] = numbers(&name, &value)?;

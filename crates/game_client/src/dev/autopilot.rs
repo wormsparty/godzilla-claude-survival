@@ -55,6 +55,8 @@ fn confirm_menus(
 
 enum Held {
     Direction(Vec2),
+    /// Stick de caméra tenu à fond vers la droite.
+    Turn,
     Hold(Action),
     Tap(Action),
     /// Une seule pression, peu avant la première capture.
@@ -67,6 +69,7 @@ fn parse(name: &str) -> Option<Held> {
         "back" => Held::Direction(Vec2::NEG_Y),
         "left" => Held::Direction(Vec2::NEG_X),
         "right" => Held::Direction(Vec2::X),
+        "turn" => Held::Turn,
         "aim" => Held::Hold(Action::Aim),
         "sprint" => Held::Hold(Action::Sprint),
         "fire" => Held::Tap(Action::Fire),
@@ -110,6 +113,7 @@ fn hold_actions(
                 Held::Hold(action) => actions.press(&action),
                 _ if frames.0 + LEAD < WARMUP_FRAMES => {}
                 Held::Direction(direction) => movement += direction,
+                Held::Turn => actions.set_axis_pair(&Action::LookStick, Vec2::X),
                 Held::Tap(action) if frames.0.is_multiple_of(TAP_INTERVAL) => {
                     actions.press(&action);
                 }

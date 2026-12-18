@@ -279,7 +279,7 @@ fn show_game_over(mut commands: Commands, slot: Res<SaveSlot>) {
     let menu = screen(
         &mut commands,
         "over.heading",
-        Some("over.line"),
+        None,
         &end_choices(&slot),
         1.0,
     );

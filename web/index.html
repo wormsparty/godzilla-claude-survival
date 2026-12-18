@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,8 +19,8 @@
   </style>
 </head>
 <body>
-  <div id="status" role="status">Chargement…</div>
-  <a id="credits" href="assets/CREDITS.md">Crédits</a>
+  <div id="status" role="status">Loading…</div>
+  <a id="credits" href="assets/CREDITS.md">Credits</a>
   <script type="module">
     const status = document.getElementById("status");
     const fail = (text) => { status.hidden = false; status.textContent = text; };
@@ -50,7 +50,7 @@
     }).observe(document.body, { childList: true, subtree: true });
 
     if (!document.createElement("canvas").getContext("webgl2")) {
-      fail("Ce jeu a besoin de WebGL2, absent ou désactivé dans ce navigateur. Vérifiez que l'accélération graphique est activée.");
+      fail("This game needs WebGL2, which is missing or disabled in this browser. Check that hardware acceleration is on.");
     } else {
       try {
         const { default: init } = await import("./game.js");
@@ -59,7 +59,7 @@
         // winit quitte le point d'entrée par cette exception : le jeu tourne normalement.
         if (!String(error).includes("Using exceptions for control flow")) {
           console.error(error);
-          fail("Le jeu n'a pas pu démarrer. Le détail est dans la console du navigateur.");
+          fail("The game could not start. See the browser console for details.");
         }
       }
     }
