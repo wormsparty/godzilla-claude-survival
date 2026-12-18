@@ -30,6 +30,17 @@ impl Plugin for ClientCameraPlugin {
     }
 }
 
+/// Optique de départ. `follow` règle ensuite le champ de vision.
+pub fn lens() -> Projection {
+    Projection::Perspective(PerspectiveProjection {
+        fov: 52f32.to_radians(),
+        // L'épaule d'Inès passe très près de la caméra.
+        near: 0.05,
+        far: 2000.0,
+        ..default()
+    })
+}
+
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CameraSystems;
 

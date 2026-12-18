@@ -6,8 +6,10 @@ use game_core::AppState;
 pub mod animation;
 pub mod audio;
 pub mod camera;
+pub mod creatures;
 pub mod dev;
 pub mod input;
+pub mod level;
 pub mod loading;
 pub mod platform;
 pub mod render;
@@ -17,17 +19,20 @@ pub struct GameClientPlugin;
 
 impl Plugin for GameClientPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
-            loading::LoadingPlugin,
-            render::InkRenderPlugin,
-            camera::ClientCameraPlugin,
-            animation::ClientAnimationPlugin,
-            audio::ClientAudioPlugin,
-            input::ClientInputPlugin,
-            ui::ClientUiPlugin,
-            dev::DevPlugin,
-        ))
-        .add_systems(OnEnter(AppState::Boot), leave_boot);
+        app.insert_resource(platform::save_slot())
+            .add_plugins((
+                loading::LoadingPlugin,
+                render::InkRenderPlugin,
+                camera::ClientCameraPlugin,
+                animation::ClientAnimationPlugin,
+                audio::ClientAudioPlugin,
+                input::ClientInputPlugin,
+                level::ClientLevelPlugin,
+                creatures::CreaturesPlugin,
+                ui::ClientUiPlugin,
+                dev::DevPlugin,
+            ))
+            .add_systems(OnEnter(AppState::Boot), leave_boot);
     }
 }
 

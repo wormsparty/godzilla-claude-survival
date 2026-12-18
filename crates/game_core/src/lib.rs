@@ -11,6 +11,7 @@ pub mod interaction;
 pub mod inventory;
 pub mod level;
 pub mod monster;
+pub mod navigation;
 pub mod player;
 pub mod rng;
 pub mod save;

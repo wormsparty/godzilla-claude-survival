@@ -7,8 +7,11 @@ use bevy_tnua_avian3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    combat::{Aim, Arsenal, Weapon, WeaponCatalog},
+    AppState,
+    combat::{Aim, Health, Melee, PlayerHurt, Weapon, WeaponCatalog},
     data::RonAssetPlugin,
+    interaction::Focus,
+    inventory::{Inventory, ItemCatalog, ItemKind, ItemUsed},
     level::GameLayer,
 };
 
@@ -22,6 +25,10 @@ impl Plugin for PlayerPlugin {
             TnuaAvian3dPlugin::new(FixedUpdate),
         ))
         .add_message::<PlayerDodged>()
+        .add_message::<PlayerDied>()
+        .add_message::<RequestPause>()
+        .add_systems(PreUpdate, apply_pause)
+        .add_systems(OnExit(AppState::InGame), resume)
         .configure_sets(
             FixedUpdate,
             (
@@ -41,8 +48,13 @@ impl Plugin for PlayerPlugin {
             (
                 equip_players
                     .run_if(resource_exists::<WeaponCatalog>)
+                    .run_if(resource_exists::<ItemCatalog>)
                     .in_set(PlayerSystems::Prepare),
-                dodge.in_set(PlayerSystems::Act),
+                (suffer, silence_the_dead, dodge, treat, switch_lamp)
+                    .chain()
+                    .run_if(resource_exists::<ItemCatalog>)
+                    .run_if(resource_exists::<WeaponCatalog>)
+                    .in_set(PlayerSystems::Act),
                 (steer, turn).chain().in_set(PlayerSystems::Move),
             ),
         )
@@ -65,6 +77,51 @@ pub struct PlayerTuning {
     pub movement: MovementTuning,
     pub dodge: DodgeTuning,
     pub raise_seconds: f32,
+    pub vitals: VitalsTuning,
+    /// Distance pour interagir.
+    pub reach: f32,
+    pub noise: NoiseTuning,
+}
+
+impl PlayerTuning {
+    /// Portée du bruit des pas à cette vitesse.
+    pub fn footstep_noise(&self, speed: f32) -> f32 {
+        let (movement, noise) = (&self.movement, &self.noise);
+        if speed < 0.2 {
+            0.0
+        } else if speed <= movement.aim_speed + 0.1 {
+            noise.creeping
+        } else if speed <= movement.walk_speed + 0.1 {
+            noise.walking
+        } else {
+            noise.running
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct VitalsTuning {
+    pub health: f32,
+    /// Parts de santé sous lesquelles Inès est blessée, puis en état critique.
+    pub hurt_below: f32,
+    pub critical_below: f32,
+    /// Part de la vitesse conservée en état critique.
+    pub critical_speed: f32,
+    pub stagger_seconds: f32,
+    /// Répit après un coup, pour qu'un groupe n'enchaîne pas sans réponse possible.
+    pub grace_seconds: f32,
+    pub treatment_seconds: f32,
+    pub treatment_speed: f32,
+    /// Temps passé à terre avant l'écran de fin.
+    pub death_seconds: f32,
+}
+
+/// Portées des pas, en mètres.
+#[derive(Clone, Debug, Deserialize)]
+pub struct NoiseTuning {
+    pub creeping: f32,
+    pub walking: f32,
+    pub running: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -130,7 +187,18 @@ impl BodyTuning {
 #[derive(
     Component, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
-#[require(PlayerIntent, Facing, Dodge, Momentum, Aim, Transform)]
+#[require(
+    PlayerIntent,
+    Facing,
+    Dodge,
+    Momentum,
+    Aim,
+    Melee,
+    Vitals,
+    Lamp,
+    Focus,
+    Transform
+)]
 pub struct PlayerId(pub u8);
 
 /// Ce que le joueur veut faire pendant ce pas de simulation.
@@ -146,6 +214,10 @@ pub struct PlayerIntent {
     pub fire: bool,
     pub reload: bool,
     pub dodge: bool,
+    pub interact: bool,
+    pub heal: bool,
+    pub toggle_lamp: bool,
+    pub swap_weapon: bool,
 }
 
 impl Default for PlayerIntent {
@@ -158,6 +230,10 @@ impl Default for PlayerIntent {
             fire: false,
             reload: false,
             dodge: false,
+            interact: false,
+            heal: false,
+            toggle_lamp: false,
+            swap_weapon: false,
         }
     }
 }
@@ -195,7 +271,78 @@ impl Dodge {
     pub fn is_active(&self) -> bool {
         self.current.is_some()
     }
+
+    /// Pendant le déplacement rapide, les coups passent à côté.
+    pub fn is_evading(&self, tuning: &DodgeTuning) -> bool {
+        self.current
+            .is_some_and(|(_, elapsed)| elapsed < tuning.seconds)
+    }
 }
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lamp(pub bool);
+
+impl Default for Lamp {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+/// État du corps, en dehors de la santé elle-même.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Vitals {
+    /// Temps restant à chanceler, puis à ne plus pouvoir être frappée.
+    stagger: f32,
+    grace: f32,
+    /// Soin en cours d'application.
+    pub treatment: Option<(ItemKind, f32)>,
+    /// Temps écoulé depuis la mort.
+    pub dead_for: Option<f32>,
+}
+
+impl Vitals {
+    pub fn is_dead(&self) -> bool {
+        self.dead_for.is_some()
+    }
+
+    pub fn is_staggered(&self) -> bool {
+        self.stagger > 0.0
+    }
+
+    pub fn hands_free(&self) -> bool {
+        !self.is_dead() && !self.is_staggered() && self.treatment.is_none()
+    }
+}
+
+/// Palier de santé, lisible sur la posture d'Inès.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    Good,
+    Hurt,
+    Critical,
+}
+
+impl VitalsTuning {
+    pub fn condition(&self, health: &Health) -> Condition {
+        let share = health.current / health.max;
+        if share < self.critical_below {
+            Condition::Critical
+        } else if share < self.hurt_below {
+            Condition::Hurt
+        } else {
+            Condition::Good
+        }
+    }
+}
+
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PlayerDied {
+    pub player: PlayerId,
+}
+
+/// Demande de pause. La simulation ne l'accorde qu'à un joueur seul.
+#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RequestPause(pub bool);
 
 /// Vitesse horizontale demandée au contrôleur physique.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
@@ -216,10 +363,20 @@ fn equip_players(
     mut commands: Commands,
     tuning: Res<PlayerTuning>,
     weapons: Res<WeaponCatalog>,
+    items: Res<ItemCatalog>,
     mut configs: ResMut<Assets<LocomotionConfig>>,
-    players: Query<(Entity, &PlayerId), Without<Collider>>,
+    players: Query<
+        (
+            Entity,
+            &PlayerId,
+            Option<&Inventory>,
+            Option<&Weapon>,
+            Option<&Health>,
+        ),
+        Without<Collider>,
+    >,
 ) {
-    for (entity, id) in &players {
+    for (entity, id, inventory, weapon, health) in &players {
         let body = &tuning.body;
         let config = configs.add(LocomotionConfig {
             basis: TnuaBuiltinWalkConfig {
@@ -234,9 +391,11 @@ fn equip_players(
                 ..default()
             },
         });
-        let kit = &weapons.starting_kit;
         let mut entity = commands.entity(entity);
         entity.insert((
+            health
+                .copied()
+                .unwrap_or(Health::full(tuning.vitals.health)),
             RigidBody::Dynamic,
             body.capsule(),
             LockedAxes::ROTATION_LOCKED,
@@ -247,27 +406,170 @@ fn equip_players(
             TnuaConfig::<Locomotion>(config),
             TnuaAvian3dSensorShape(Collider::cylinder(body.radius * 0.9, 0.0)),
         ));
-        match weapons.weapons.get(&kit.weapon) {
-            Some(spec) => {
-                entity.insert((
-                    Weapon::loaded(kit.weapon, spec),
-                    Arsenal {
-                        reserve: kit.reserve,
-                    },
-                ));
+        // Une partie restaurée ou une scène de test apporte déjà son équipement.
+        let inventory = inventory
+            .cloned()
+            .unwrap_or_else(|| Inventory::new(items.slots, &items.starting_kit, &items));
+        let first = inventory.slots.iter().flatten().find_map(|stack| {
+            let kind = stack.item.weapon()?;
+            weapons
+                .weapons
+                .contains_key(&kind)
+                .then(|| Weapon::new(kind, stack.charge))
+        });
+        match weapon.cloned().or(first) {
+            Some(weapon) => {
+                entity.insert((weapon, inventory));
             }
-            None => error!("joueur {} : arme de départ absente du catalogue", id.0),
+            None => error!("joueur {} : aucune arme dans l'équipement de départ", id.0),
         }
     }
+}
+
+/// Encaisse les coups : chancelle, lâche ce qu'elle faisait, ou tombe.
+fn suffer(
+    time: Res<Time>,
+    tuning: Res<PlayerTuning>,
+    mut hits: MessageReader<PlayerHurt>,
+    mut players: Query<(&PlayerId, &mut Health, &mut Vitals, &mut Weapon, &mut Melee)>,
+    mut died: MessageWriter<PlayerDied>,
+    mut next: Option<ResMut<NextState<AppState>>>,
+) {
+    let dt = time.delta_secs();
+    for (_, _, mut vitals, ..) in &mut players {
+        vitals.stagger = (vitals.stagger - dt).max(0.0);
+        vitals.grace = (vitals.grace - dt).max(0.0);
+        if let Some(elapsed) = &mut vitals.dead_for {
+            *elapsed += dt;
+        }
+    }
+    for hit in hits.read() {
+        let Some((id, mut health, mut vitals, mut weapon, mut melee)) =
+            players.iter_mut().find(|player| *player.0 == hit.player)
+        else {
+            continue;
+        };
+        if vitals.is_dead() || vitals.grace > 0.0 {
+            continue;
+        }
+        health.current = (health.current - hit.amount).max(0.0);
+        vitals.stagger = tuning.vitals.stagger_seconds;
+        vitals.grace = tuning.vitals.grace_seconds;
+        vitals.treatment = None;
+        weapon.cancel_reload();
+        melee.0 = None;
+        if health.current <= 0.0 {
+            vitals.dead_for = Some(0.0);
+            died.write(PlayerDied { player: *id });
+        }
+    }
+    let over = !players.is_empty()
+        && players.iter().all(|(_, _, vitals, ..)| {
+            vitals
+                .dead_for
+                .is_some_and(|t| t > tuning.vitals.death_seconds)
+        });
+    if over && let Some(next) = &mut next {
+        next.set(AppState::GameOver);
+    }
+}
+
+/// Une joueuse à terre ou sonnée ne commande plus rien.
+fn silence_the_dead(mut players: Query<(&Vitals, &mut PlayerIntent)>) {
+    for (vitals, mut intent) in &mut players {
+        if vitals.is_dead() {
+            let aim_direction = intent.aim_direction;
+            *intent = PlayerIntent {
+                aim_direction,
+                ..default()
+            };
+        }
+    }
+}
+
+/// Soin rapide. Il prend du temps, et un coup ou une esquive l'interrompt sans rien consommer.
+fn treat(
+    time: Res<Time>,
+    tuning: Res<PlayerTuning>,
+    items: Res<ItemCatalog>,
+    mut players: Query<(
+        &PlayerId,
+        &PlayerIntent,
+        &Dodge,
+        &Melee,
+        &mut Weapon,
+        &mut Health,
+        &mut Vitals,
+        &mut Inventory,
+    )>,
+    mut used: MessageWriter<ItemUsed>,
+) {
+    for (id, intent, dodge, melee, mut weapon, mut health, mut vitals, mut inventory) in
+        &mut players
+    {
+        if let Some((item, elapsed)) = vitals.treatment {
+            let elapsed = elapsed + time.delta_secs();
+            vitals.treatment = (!dodge.is_active()).then_some((item, elapsed));
+            if vitals.treatment.is_some() && elapsed >= tuning.vitals.treatment_seconds {
+                vitals.treatment = None;
+                if inventory.take(item, 1) == 1 {
+                    health.heal(items.items.get(&item).map_or(0.0, |spec| spec.heal));
+                    used.write(ItemUsed { player: *id, item });
+                }
+            }
+        } else if intent.heal
+            && vitals.hands_free()
+            && melee.0.is_none()
+            && !dodge.is_active()
+            && health.current < health.max
+            && let Some(item) = inventory.best_heal(health.max - health.current, &items)
+        {
+            weapon.cancel_reload();
+            vitals.treatment = Some((item, 0.0));
+        }
+    }
+}
+
+fn switch_lamp(mut players: Query<(&PlayerIntent, &mut Lamp)>) {
+    for (intent, mut lamp) in &mut players {
+        if intent.toggle_lamp {
+            lamp.0 = !lamp.0;
+        }
+    }
+}
+
+fn apply_pause(
+    mut requests: MessageReader<RequestPause>,
+    players: Query<(), With<PlayerId>>,
+    mut time: ResMut<Time<Virtual>>,
+) {
+    for request in requests.read() {
+        if request.0 && players.iter().count() == 1 {
+            time.pause();
+        } else {
+            time.unpause();
+        }
+    }
+}
+
+fn resume(mut time: ResMut<Time<Virtual>>) {
+    time.unpause();
 }
 
 fn dodge(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
-    mut players: Query<(&PlayerId, &PlayerIntent, &Facing, &mut Dodge, &mut Weapon)>,
+    mut players: Query<(
+        &PlayerId,
+        &PlayerIntent,
+        &Facing,
+        &Vitals,
+        &mut Dodge,
+        &mut Weapon,
+    )>,
     mut dodged: MessageWriter<PlayerDodged>,
 ) {
-    for (id, intent, facing, mut dodge, mut weapon) in &mut players {
+    for (id, intent, facing, vitals, mut dodge, mut weapon) in &mut players {
         dodge.cooldown = (dodge.cooldown - time.delta_secs()).max(0.0);
         if let Some((direction, elapsed)) = dodge.current {
             let elapsed = elapsed + time.delta_secs();
@@ -276,7 +578,7 @@ fn dodge(
             if dodge.current.is_none() {
                 dodge.cooldown = tuning.dodge.cooldown_seconds;
             }
-        } else if intent.dodge && dodge.cooldown <= 0.0 {
+        } else if intent.dodge && dodge.cooldown <= 0.0 && !vitals.is_staggered() {
             // Sans direction, Inès recule.
             let direction = intent
                 .direction()
@@ -295,16 +597,21 @@ fn dodge(
 fn steer(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
+    weapons: Option<Res<WeaponCatalog>>,
     mut players: Query<(
         &PlayerIntent,
         &Dodge,
         &Weapon,
+        &Melee,
+        &Vitals,
+        &Health,
         &mut Momentum,
         &mut TnuaController<Locomotion>,
     )>,
 ) {
     let movement = &tuning.movement;
-    for (intent, dodge, weapon, mut momentum, mut controller) in &mut players {
+    for (intent, dodge, weapon, melee, vitals, health, mut momentum, mut controller) in &mut players
+    {
         if let Some((direction, elapsed)) = dodge.current {
             let speed = if elapsed < tuning.dodge.seconds {
                 tuning.dodge.speed
@@ -313,7 +620,16 @@ fn steer(
             };
             momentum.0 = direction * speed;
         } else {
-            let top_speed = if intent.aiming {
+            let top_speed = if !vitals.hands_free() {
+                // Chanceler arrête net, se soigner ralentit.
+                if vitals.treatment.is_some() {
+                    tuning.vitals.treatment_speed
+                } else {
+                    0.0
+                }
+            } else if melee.0.is_some() {
+                weapons.as_ref().map_or(0.0, |w| w.knife.move_speed)
+            } else if intent.aiming {
                 movement.aim_speed
             } else if weapon.is_reloading() {
                 movement.reload_speed
@@ -322,7 +638,11 @@ fn steer(
             } else {
                 movement.walk_speed
             };
-            let wanted = intent.direction() * top_speed;
+            let limp = match tuning.vitals.condition(health) {
+                Condition::Critical => tuning.vitals.critical_speed,
+                _ => 1.0,
+            };
+            let wanted = intent.direction() * top_speed * limp;
             let rate = if wanted.length_squared() >= momentum.0.length_squared() {
                 movement.acceleration
             } else {
@@ -340,12 +660,12 @@ fn steer(
 fn turn(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
-    mut players: Query<(&PlayerIntent, &Dodge, &mut Facing)>,
+    mut players: Query<(&PlayerIntent, &Dodge, &Melee, &mut Facing)>,
 ) {
-    for (intent, dodge, mut facing) in &mut players {
+    for (intent, dodge, melee, mut facing) in &mut players {
         let (direction, speed) = if let Some((direction, _)) = dodge.current {
             (direction, tuning.movement.aim_turn_speed)
-        } else if intent.aiming {
+        } else if intent.aiming || melee.0.is_some() {
             (intent.aim_direction, tuning.movement.aim_turn_speed)
         } else {
             (intent.direction(), tuning.movement.turn_speed)
@@ -363,10 +683,13 @@ fn turn(
 /// Une demande ponctuelle ne vaut que pour un pas de simulation.
 fn consume_requests(mut players: Query<&mut PlayerIntent>) {
     for mut intent in &mut players {
-        if intent.fire || intent.reload || intent.dodge {
-            intent.fire = false;
-            intent.reload = false;
-            intent.dodge = false;
-        }
+        let after = PlayerIntent {
+            movement: intent.movement,
+            aim_direction: intent.aim_direction,
+            aiming: intent.aiming,
+            sprinting: intent.sprinting,
+            ..default()
+        };
+        intent.set_if_neq(after);
     }
 }

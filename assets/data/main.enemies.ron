@@ -1,0 +1,55 @@
+// Ennemis ordinaires. Mètres, secondes, degrés.
+(
+    forget_seconds: 7.0,
+    investigate_seconds: 5.0,
+    door_seconds: 3.2,
+    // Part de la portée d'un bruit qui traverse les murs.
+    muffled: 0.45,
+    lamp_sight_bonus: 1.35,
+    reinforcement_distance: 8.0,
+    kinds: {
+        Drowned: (
+            health: 125.0,
+            radius: 0.3,
+            height: 1.8,
+            wander_speed: 0.7,
+            chase_speed: 1.45,
+            crippled_speed: 0.55,
+            turn_speed: 130.0,
+            sight: 8.0,
+            sight_angle: 65.0,
+            hearing: 0.8,
+            attack: (
+                range: 1.25, reach: 1.45, damage: 22.0,
+                windup: 0.75, lunge_seconds: 0.22, lunge_speed: 1.6, recovery: 0.95,
+            ),
+            stagger: (threshold: 70.0, seconds: 1.1),
+            leg_health: Some(50.0),
+            zones: (head_above: 1.5, head_damage: 2.0, legs_below: 0.8, legs_damage: 0.5),
+            rise: (chance: 0.3, seconds: 7.0, health: 60.0, downed_health: 35.0),
+            climbs: false,
+        ),
+        Crawler: (
+            health: 50.0,
+            radius: 0.35,
+            height: 0.6,
+            wander_speed: 1.8,
+            chase_speed: 4.2,
+            crippled_speed: 1.0,
+            turn_speed: 420.0,
+            sight: 5.0,
+            sight_angle: 50.0,
+            // Presque aveugle, il entend tout.
+            hearing: 1.5,
+            attack: (
+                range: 3.0, reach: 0.95, damage: 15.0,
+                windup: 0.6, lunge_seconds: 0.38, lunge_speed: 8.5, recovery: 1.1,
+            ),
+            stagger: (threshold: 24.0, seconds: 0.5),
+            leg_health: None,
+            zones: (head_above: 9.0, head_damage: 1.0, legs_below: -9.0, legs_damage: 1.0),
+            rise: (chance: 0.0, seconds: 1.0, health: 1.0, downed_health: 1.0),
+            climbs: true,
+        ),
+    },
+)

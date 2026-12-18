@@ -2,11 +2,17 @@
 (
     weapons: {
         Pistol: (
+            ammunition: PistolAmmo,
             damage: 25.0,
+            pellets: 1,
+            pellet_spread: 0.0,
+            far_damage: 1.0,
             range: 60.0,
             magazine: 12,
             shot_interval: 0.24,
             reload_seconds: 1.55,
+            // Portée du bruit, en mètres.
+            noise: 22.0,
             spread: (
                 // À l'arrêt et visée posée, puis en marchant.
                 steady: 0.25,
@@ -19,6 +25,33 @@
                 settle_rate: 5.0,
             ),
         ),
+        Shotgun: (
+            ammunition: Shells,
+            damage: 15.0,
+            pellets: 8,
+            pellet_spread: 4.2,
+            far_damage: 0.15,
+            range: 25.0,
+            magazine: 4,
+            shot_interval: 0.95,
+            reload_seconds: 2.3,
+            noise: 30.0,
+            spread: (
+                steady: 0.4,
+                moving: 2.0,
+                raising: 3.5,
+                per_shot: 2.5,
+                max: 6.0,
+                settle_rate: 4.0,
+            ),
+        ),
     },
-    starting_kit: (weapon: Pistol, reserve: 36),
+    knife: (
+        damage: 20.0,
+        reach: 1.5,
+        arc: 60.0,
+        seconds: 0.62,
+        strike_at: 0.2,
+        move_speed: 0.9,
+    ),
 )

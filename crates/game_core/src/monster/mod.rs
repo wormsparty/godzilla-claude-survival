@@ -1,6 +1,8 @@
 //! Phases du monstre. Le rendu et l'audio lisent `MonsterPhase` sans jamais la modifier.
 
 use bevy::prelude::*;
+
+use crate::AppState;
 use serde::{Deserialize, Serialize};
 
 pub struct MonsterPlugin;
@@ -10,6 +12,7 @@ impl Plugin for MonsterPlugin {
         app.init_resource::<MonsterPhase>()
             .add_message::<RequestMonsterPhase>()
             .add_message::<MonsterPhaseChanged>()
+            .add_systems(OnEnter(AppState::Loading), fall_asleep)
             .add_systems(FixedUpdate, apply_phase_requests);
     }
 }
@@ -58,6 +61,11 @@ pub struct RequestMonsterPhase {
 pub struct MonsterPhaseChanged {
     pub from: MonsterPhase,
     pub to: MonsterPhase,
+}
+
+/// Une nouvelle partie commence au calme. Une reprise rétablit ensuite sa propre phase.
+fn fall_asleep(mut phase: ResMut<MonsterPhase>) {
+    phase.set_if_neq(MonsterPhase::Dormant);
 }
 
 fn apply_phase_requests(

@@ -18,4 +18,6 @@
     // Part de l'animation d'esquive jouée pendant l'esquive.
     dodge_span: (0.04, 0.82),
     recoil: (angle: 4.0, recovery: 14.0),
+    // Buste penché vers l'avant, en degrés : blessée, critique, coup reçu.
+    stoop: (9.0, 20.0, 30.0),
 )

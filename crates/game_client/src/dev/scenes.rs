@@ -3,7 +3,11 @@
 use bevy::{
     camera_controller::free_camera::FreeCamera, light::CascadeShadowConfigBuilder, prelude::*,
 };
-use game_core::AppState;
+use game_core::{
+    AppState,
+    inventory::{Inventory, ItemCatalog, ItemKind, Stack},
+    level::LevelData,
+};
 use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
@@ -20,7 +24,9 @@ impl Plugin for ScenesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             OnEnter(AppState::InGame),
-            spawn_scene.before(super::apply_launch_options),
+            spawn_scene
+                .before(super::apply_launch_options)
+                .run_if(not(resource_exists::<LevelData>)),
         )
         .add_systems(
             Update,
@@ -53,6 +59,7 @@ fn spawn_scene(
     assets: Res<StyleAssets>,
     hatch: Res<HatchTexture>,
     options: Res<LaunchOptions>,
+    items: Option<Res<ItemCatalog>>,
     mut blend: ResMut<PaletteBlend>,
 ) {
     let Some(style) = styles.get(&assets.style) else {
@@ -67,9 +74,9 @@ fn spawn_scene(
         hatch: &hatch,
     };
     let moon = style.moon.direction();
-    let view = match options.scene.as_deref().unwrap_or("test") {
+    let view = match options.scene.as_deref().unwrap_or_default() {
         "test" => {
-            range::spawn(&mut stage, options.spawn);
+            range::spawn(&mut stage, options.spawn, range_kit(items.as_deref()));
             None
         }
         "style" => {
@@ -83,7 +90,7 @@ fn spawn_scene(
             )
         }
         unknown => {
-            error!("scène inconnue : {unknown} (choix : test, style)");
+            error!("scène inconnue : {unknown} (choix : hospital, test, style)");
             Some(Transform::from_xyz(0.0, 2.0, 5.0))
         }
     };
@@ -111,13 +118,7 @@ fn spawn_scene(
         },
         Transform::default().looking_to(Vec3::new(0.8, -0.5, -0.45), Vec3::Y),
     ));
-    let projection = Projection::Perspective(PerspectiveProjection {
-        fov: 52f32.to_radians(),
-        // L'épaule d'Inès passe très près de la caméra.
-        near: 0.05,
-        far: 2000.0,
-        ..default()
-    });
+    let projection = crate::camera::lens();
     match view {
         Some(mut view) => {
             view.translation += options.camera_offset;
@@ -148,6 +149,27 @@ fn spawn_scene(
             commands.spawn((camera, projection));
         }
     }
+}
+
+/// De quoi essayer toutes les armes au stand.
+fn range_kit(items: Option<&ItemCatalog>) -> Inventory {
+    let Some(items) = items else {
+        return Inventory { slots: Vec::new() };
+    };
+    let kit = [
+        (ItemKind::Pistol, 1, 12),
+        (ItemKind::Shotgun, 1, 4),
+        (ItemKind::Knife, 1, 99),
+        (ItemKind::PistolAmmo, 24, 0),
+        (ItemKind::PistolAmmo, 24, 0),
+        (ItemKind::Shells, 8, 0),
+    ]
+    .map(|(item, count, charge)| Stack {
+        item,
+        count,
+        charge,
+    });
+    Inventory::new(items.slots, &kit, items)
 }
 
 /// Scène de M1 : une rue évacuée face à la mer.

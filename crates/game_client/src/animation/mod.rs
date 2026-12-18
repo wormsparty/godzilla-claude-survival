@@ -15,13 +15,13 @@ use bevy::{
 use bevy_asset_loader::prelude::*;
 use game_core::{
     AppState,
-    combat::{Aim, ShotFired, Weapon, WeaponCatalog},
+    combat::{Aim, Health, Melee, ShotFired, Weapon, WeaponCatalog, WeaponKind},
     data::RonAssetPlugin,
-    player::{Dodge, Facing, Momentum, PlayerId, PlayerIntent, PlayerTuning},
+    player::{Condition, Dodge, Facing, Momentum, PlayerId, PlayerIntent, PlayerTuning, Vitals},
 };
 use serde::Deserialize;
 
-use crate::render::{InkMaterial, InkParams, InkStyle, StyleAssets, ink_material::HatchTexture};
+use crate::render::InkKit;
 
 pub struct ClientAnimationPlugin;
 
@@ -31,7 +31,7 @@ impl Plugin for ClientAnimationPlugin {
             .add_message::<Footstep>()
             .add_systems(
                 Update,
-                (attach_models, animate)
+                (attach_models, animate, show_held)
                     .chain()
                     .run_if(in_state(AppState::InGame)),
             )
@@ -65,6 +65,8 @@ pub struct CharacterLook {
     blend_rate: f32,
     dodge_span: (f32, f32),
     recoil: ArmRecoil,
+    /// Buste penché vers l'avant, en degrés : blessée, critique, au moment d'un coup reçu.
+    stoop: (f32, f32, f32),
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -102,9 +104,22 @@ pub struct CharacterModel {
     pub dressed: bool,
 }
 
-/// Point d'ancrage de l'arme, dans la main droite.
-#[derive(Component)]
-pub struct WeaponMount;
+/// Objet tenu dans la main droite. Un seul est visible à la fois.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeaponMount {
+    Gun(WeaponKind),
+    Knife,
+}
+
+impl WeaponMount {
+    /// Bouche du canon dans le repère de l'arme.
+    pub fn muzzle(self) -> Vec3 {
+        match self {
+            Self::Gun(WeaponKind::Shotgun) => Vec3::new(0.0, 0.052, -0.56),
+            _ => Vec3::new(0.0, 0.052, -0.155),
+        }
+    }
+}
 
 #[derive(Component)]
 struct Rig {
@@ -112,6 +127,8 @@ struct Rig {
     nodes: Nodes,
     pelvis: Entity,
     waist: Entity,
+    /// Bras du couteau.
+    arm: Entity,
     durations: HashMap<&'static str, f32>,
     phase: f32,
     moving: f32,
@@ -119,6 +136,10 @@ struct Rig {
     reloading: f32,
     dodging: f32,
     recoil: f32,
+    dying: f32,
+    stoop: f32,
+    /// Avancement du coup de couteau, de 0 à 1.
+    slash: Option<f32>,
     /// Torsion des jambes par rapport au buste, en radians.
     twist: f32,
 }
@@ -128,9 +149,17 @@ struct Nodes {
     upper: HashMap<&'static str, AnimationNodeIndex>,
 }
 
-const LOWER_CLIPS: [&str; 6] = ["idle", "walk", "jog", "sprint", "pistol_idle", "dodge"];
-const UPPER_CLIPS: [&str; 9] = [
-    "idle", "walk", "jog", "sprint", "aim", "aim_up", "aim_down", "reload", "dodge",
+const LOWER_CLIPS: [&str; 7] = [
+    "idle",
+    "walk",
+    "jog",
+    "sprint",
+    "pistol_idle",
+    "dodge",
+    "death",
+];
+const UPPER_CLIPS: [&str; 10] = [
+    "idle", "walk", "jog", "sprint", "aim", "aim_up", "aim_down", "reload", "dodge", "death",
 ];
 /// Groupes de masque : un nœud qui porte ce bit n'anime pas ces os.
 const UPPER_GROUP: u32 = 0;
@@ -173,7 +202,7 @@ fn assemble(
     looks: Res<Assets<CharacterLook>>,
     gltfs: Res<Assets<Gltf>>,
     clips: Res<Assets<AnimationClip>>,
-    ink: InkParts,
+    mut kit: InkKit,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut models: Query<&mut CharacterModel>,
     children: Query<&Children>,
@@ -189,8 +218,14 @@ fn assemble(
     ) else {
         return;
     };
-    let mut ink = ink;
-    ink.dress(&mut commands, ready.entity, look, &children, &materials_of);
+    dress(
+        &mut commands,
+        &mut kit,
+        ready.entity,
+        look,
+        &children,
+        &materials_of,
+    );
     model.dressed = true;
 
     let named = |name: &str| {
@@ -198,9 +233,12 @@ fn assemble(
             .iter_descendants(ready.entity)
             .find(|entity| names.get(*entity).is_ok_and(|n| n.as_str() == name))
     };
-    let (Some(pelvis), Some(waist), Some(weapon)) =
-        (named("pelvis"), named("spine_01"), named("weapon"))
-    else {
+    let (Some(pelvis), Some(waist), Some(weapon), Some(arm)) = (
+        named("pelvis"),
+        named("spine_01"),
+        named("weapon"),
+        named("upperarm_r"),
+    ) else {
         error!("squelette d'Inès incomplet");
         return;
     };
@@ -252,6 +290,7 @@ fn assemble(
                 nodes,
                 pelvis,
                 waist,
+                arm,
                 durations,
                 phase: 0.0,
                 moving: 0.0,
@@ -259,6 +298,9 @@ fn assemble(
                 reloading: 0.0,
                 dodging: 0.0,
                 recoil: 0.0,
+                dying: 0.0,
+                stoop: 0.0,
+                slash: None,
                 twist: 0.0,
             },
         ));
@@ -271,7 +313,7 @@ fn assemble(
     {
         commands
             .spawn((
-                WeaponMount,
+                WeaponMount::Gun(WeaponKind::Pistol),
                 Visibility::Hidden,
                 WorldAssetRoot(scene),
                 // L'axe Y de l'os suit le canon, Z est le haut. Le modèle pointe vers -Z.
@@ -280,6 +322,72 @@ fn assemble(
             ))
             .observe(dress_weapon);
     }
+    // Formes provisoires, dans le même repère que le pistolet : canon vers -Z, Y en haut.
+    let v = Vec3::new;
+    for (mount, parts) in [
+        (
+            WeaponMount::Gun(WeaponKind::Shotgun),
+            vec![
+                (v(0.0, 0.052, -0.27), v(0.03, 0.03, 0.58), 0.4),
+                (v(0.0, 0.018, -0.2), v(0.024, 0.024, 0.4), 0.25),
+                (v(0.0, 0.016, -0.22), v(0.046, 0.042, 0.17), 0.9),
+                (v(0.0, 0.036, 0.0), v(0.038, 0.065, 0.2), 0.3),
+                (v(0.0, -0.022, 0.025), v(0.03, 0.1, 0.05), 0.9),
+                (v(0.0, 0.0, 0.2), v(0.035, 0.085, 0.24), 0.9),
+            ],
+        ),
+        (
+            WeaponMount::Knife,
+            vec![
+                (v(0.0, 0.0, 0.0), v(0.025, 0.11, 0.032), 0.3),
+                (v(0.0, 0.065, 0.0), v(0.03, 0.012, 0.06), 0.5),
+                (v(0.0, 0.16, 0.0), v(0.007, 0.18, 0.032), 2.4),
+            ],
+        ),
+    ] {
+        commands
+            .spawn((
+                mount,
+                Visibility::Hidden,
+                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                ChildOf(weapon),
+            ))
+            .with_children(|held| {
+                for (at, size, brightness) in parts {
+                    held.spawn((
+                        kit.cube(size),
+                        kit.ink(brightness, 0.0),
+                        Transform::from_translation(at),
+                    ));
+                }
+            });
+    }
+}
+
+fn show_held(
+    players: Query<(&Weapon, &Melee)>,
+    models: Query<&CharacterModel>,
+    parents: Query<&ChildOf>,
+    mut mounts: Query<(Entity, &WeaponMount, &mut Visibility)>,
+) {
+    for (entity, mount, mut visibility) in &mut mounts {
+        let Some((weapon, melee)) = parents
+            .iter_ancestors(entity)
+            .find_map(|parent| models.get(parent).ok())
+            .and_then(|model| players.get(model.player).ok())
+        else {
+            continue;
+        };
+        let held = match melee.0 {
+            Some(_) => WeaponMount::Knife,
+            None => WeaponMount::Gun(weapon.kind),
+        };
+        visibility.set_if_neq(if *mount == held {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
 }
 
 fn dress_weapon(
@@ -287,54 +395,43 @@ fn dress_weapon(
     mut commands: Commands,
     assets: Res<CharacterAssets>,
     looks: Res<Assets<CharacterLook>>,
-    mut ink: InkParts,
+    mut kit: InkKit,
     children: Query<&Children>,
     materials_of: Query<&GltfMaterialName>,
 ) {
     if let Some(look) = looks.get(&assets.look) {
-        ink.dress(&mut commands, ready.entity, look, &children, &materials_of);
-        commands.entity(ready.entity).insert(Visibility::Inherited);
+        dress(
+            &mut commands,
+            &mut kit,
+            ready.entity,
+            look,
+            &children,
+            &materials_of,
+        );
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct InkParts<'w> {
-    materials: ResMut<'w, Assets<InkMaterial>>,
-    styles: Res<'w, Assets<InkStyle>>,
-    style: Res<'w, StyleAssets>,
-    hatch: Res<'w, HatchTexture>,
-}
-
-impl InkParts<'_> {
-    /// Remplace les matériaux du glTF par des matériaux encrés, hachurés selon les UV.
-    fn dress(
-        &mut self,
-        commands: &mut Commands,
-        root: Entity,
-        look: &CharacterLook,
-        children: &Query<&Children>,
-        materials_of: &Query<&GltfMaterialName>,
-    ) {
-        let Some(style) = self.styles.get(&self.style.style) else {
-            return;
+/// Remplace les matériaux du glTF par des matériaux encrés, hachurés selon les UV.
+fn dress(
+    commands: &mut Commands,
+    kit: &mut InkKit,
+    root: Entity,
+    look: &CharacterLook,
+    children: &Query<&Children>,
+    materials_of: &Query<&GltfMaterialName>,
+) {
+    for part in children.iter_descendants(root) {
+        let Ok(name) = materials_of.get(part) else {
+            continue;
         };
-        for part in children.iter_descendants(root) {
-            let Ok(name) = materials_of.get(part) else {
-                continue;
-            };
-            let brightness = look.surfaces.get(&name.0).copied().unwrap_or_else(|| {
-                warn!("matériau sans clarté : {}", name.0);
-                1.0
-            });
-            let params = InkParams::new(style, brightness).with_uv_hatching();
-            let mut material = params.material(&self.hatch);
-            // Une veste ouverte montre son envers.
-            material.base.cull_mode = None;
-            commands
-                .entity(part)
-                .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert(MeshMaterial3d(self.materials.add(material)));
-        }
+        let brightness = look.surfaces.get(&name.0).copied().unwrap_or_else(|| {
+            warn!("matériau sans clarté : {}", name.0);
+            1.0
+        });
+        commands
+            .entity(part)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(kit.skin(brightness));
     }
 }
 
@@ -353,6 +450,9 @@ fn animate(
         &Dodge,
         &Weapon,
         &Transform,
+        &Vitals,
+        &Health,
+        &Melee,
     )>,
     mut models: Query<(&CharacterModel, &mut Transform), Without<PlayerId>>,
     mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
@@ -374,7 +474,8 @@ fn animate(
     let fired: Vec<PlayerId> = shots.read().map(|shot| shot.player).collect();
 
     for (mut rig, mut animator) in &mut rigs {
-        let Ok((id, intent, facing, momentum, aim, dodge, weapon, at)) = players.get(rig.player)
+        let Ok((id, intent, facing, momentum, aim, dodge, weapon, at, vitals, health, melee)) =
+            players.get(rig.player)
         else {
             continue;
         };
@@ -383,7 +484,21 @@ fn animate(
         let ease = |value: &mut f32, goal: f32| value.smooth_nudge(&goal, look.blend_rate, dt);
         ease(&mut rig.moving, (speed / 0.6).min(1.0));
         ease(&mut rig.armed, f32::from(aim.raised > 0.0));
-        ease(&mut rig.reloading, f32::from(weapon.is_reloading()));
+        // Le bandage emprunte les gestes du rechargement : les deux mains s'affairent devant elle.
+        let busy = weapon.is_reloading() || vitals.treatment.is_some();
+        ease(&mut rig.reloading, f32::from(busy));
+        ease(&mut rig.dying, f32::from(vitals.is_dead()));
+        let (hurt, critical, struck) = look.stoop;
+        let stoop = match tuning.vitals.condition(health) {
+            _ if vitals.is_staggered() => struck,
+            Condition::Good => 0.0,
+            Condition::Hurt => hurt,
+            Condition::Critical => critical,
+        };
+        // Se tenir droite pour viser.
+        let stoop = stoop * (1.0 - 0.7 * rig.armed) * f32::from(!vitals.is_dead());
+        ease(&mut rig.stoop, stoop);
+        rig.slash = melee.0.map(|elapsed| elapsed / catalog.knife.seconds);
         rig.dodging
             .smooth_nudge(&f32::from(dodge.is_active()), look.blend_rate * 2.0, dt);
         rig.recoil.smooth_nudge(&0.0, look.recoil.recovery, dt);
@@ -436,8 +551,12 @@ fn animate(
         let calm = time.elapsed_secs();
         let reload_progress = match (weapon.reloading, catalog.weapons.get(&weapon.kind)) {
             (Some(elapsed), Some(spec)) => elapsed / spec.reload_seconds,
-            _ => 1.0,
+            _ => vitals.treatment.map_or(1.0, |(_, elapsed)| {
+                elapsed / tuning.vitals.treatment_seconds
+            }),
         };
+        // La chute garde son rythme, puis elle reste à terre.
+        let death_seek = vitals.dead_for.unwrap_or(0.0);
         let dodge_progress = dodge
             .current
             .map_or(1.0, |(_, elapsed)| elapsed / tuning.dodge.total_seconds());
@@ -448,7 +567,7 @@ fn animate(
         let jog = jog * (1.0 - sprint);
         let standing = 1.0 - rig.moving;
         let pitch = intent.aim_direction.normalize_or(Vec3::NEG_Z).y.asin() / FRAC_PI_2;
-        let whole = 1.0 - rig.dodging;
+        let whole = (1.0 - rig.dodging) * (1.0 - rig.dying);
         let hold = rig.armed * (1.0 - rig.reloading);
         let free = (1.0 - rig.armed) * (1.0 - rig.reloading);
 
@@ -472,7 +591,8 @@ fn animate(
             for (name, index) in nodes {
                 let duration = rig.durations[name];
                 let (weight, seek) = match *name {
-                    "dodge" => (rig.dodging, dodge_progress * duration),
+                    "dodge" => (rig.dodging * (1.0 - rig.dying), dodge_progress * duration),
+                    "death" => (rig.dying, death_seek.min(duration - 0.02)),
                     "walk" | "jog" | "sprint" => {
                         (weight_of(name, upper) * whole, rig.phase * duration)
                     }
@@ -503,8 +623,25 @@ fn twist_waist(
         return;
     };
     for rig in &rigs {
-        let kick = -rig.recoil * rig.armed * look.recoil.angle.to_radians();
-        for (bone, yaw, pitch) in [(rig.pelvis, rig.twist, 0.0), (rig.waist, -rig.twist, kick)] {
+        let kick = (rig.stoop - rig.recoil * rig.armed * look.recoil.angle).to_radians();
+        // Le coup de couteau balaie de droite à gauche, bras tendu, le buste accompagnant.
+        let (sweep, arm) = rig.slash.map_or((0.0, None), |progress| {
+            let weight = (progress / 0.18).min(1.0) * ((1.0 - progress) / 0.3).min(1.0);
+            let swing = ((progress - 0.15) / 0.35).clamp(0.0, 1.0);
+            let angle = (-75f32).lerp(60.0, swing * swing * (3.0 - 2.0 * swing));
+            let raised = Quat::from_rotation_y(angle.to_radians())
+                * Quat::from_rotation_x(-82f32.to_radians());
+            (
+                angle.to_radians() * 0.35 * weight,
+                Some(Quat::IDENTITY.slerp(raised, weight)),
+            )
+        });
+        let bend = |yaw: f32, pitch: f32| Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+        for (bone, turn) in [
+            (rig.pelvis, bend(rig.twist, 0.0)),
+            (rig.waist, bend(sweep - rig.twist, kick)),
+            (rig.arm, arm.unwrap_or_default()),
+        ] {
             // Axes du modèle exprimés dans le repère du parent de l'os.
             let mut to_model = Quat::IDENTITY;
             for parent in parents.iter_ancestors(bone) {
@@ -515,7 +652,6 @@ fn twist_waist(
                     to_model = transform.rotation * to_model;
                 }
             }
-            let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
             if let Ok(mut transform) = bones.get_mut(bone) {
                 transform.rotation = to_model.inverse() * turn * to_model * transform.rotation;
             }

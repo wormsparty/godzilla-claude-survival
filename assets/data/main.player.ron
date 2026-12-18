@@ -28,4 +28,20 @@
     ),
     // Temps pour lever ou baisser l'arme.
     raise_seconds: 0.2,
+    vitals: (
+        health: 100.0,
+        // Parts de santé : blessée sous la première, critique sous la seconde.
+        hurt_below: 0.66,
+        critical_below: 0.33,
+        critical_speed: 0.82,
+        stagger_seconds: 0.35,
+        grace_seconds: 0.9,
+        treatment_seconds: 1.3,
+        treatment_speed: 1.1,
+        death_seconds: 3.2,
+    ),
+    // Distance pour interagir.
+    reach: 1.7,
+    // Portée du bruit des pas, en mètres.
+    noise: (creeping: 1.0, walking: 3.0, running: 10.0),
 )

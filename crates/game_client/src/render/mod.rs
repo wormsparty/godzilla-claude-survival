@@ -12,11 +12,13 @@ use game_core::data::RonAssetPlugin;
 pub mod effects;
 pub mod hatching;
 pub mod ink_material;
+pub mod kit;
 pub mod palette;
 pub mod post;
 pub mod style;
 
 pub use ink_material::{InkExtension, InkMaterial, InkParams};
+pub use kit::{InkBatch, InkKit};
 pub use palette::PaletteBlend;
 pub use post::{InkCamera, InkPost};
 pub use style::InkStyle;
@@ -25,7 +27,7 @@ pub struct InkRenderPlugin;
 
 impl Plugin for InkRenderPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((
+        app.init_resource::<kit::InkCache>().add_plugins((
             RonAssetPlugin::<InkStyle>::new("style.ron"),
             ink_material::InkMaterialPlugin,
             palette::PalettePlugin,

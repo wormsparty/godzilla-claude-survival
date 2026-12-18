@@ -2,7 +2,7 @@
 //!
 //! Il agit sur `ActionState`, donc tout le chemin entrées, intention, simulation, rendu est testé.
 
-use bevy::prelude::*;
+use bevy::{input::InputSystems, prelude::*};
 use game_core::AppState;
 use leafwing_input_manager::{plugin::InputManagerSystem, prelude::ActionState};
 
@@ -18,7 +18,14 @@ pub struct AutopilotPlugin;
 
 impl Plugin for AutopilotPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, prepare).add_systems(
+        app.add_systems(
+            PreUpdate,
+            confirm_menus
+                .after(InputSystems)
+                .run_if(not(in_state(AppState::InGame))),
+        )
+        .add_systems(Startup, prepare)
+        .add_systems(
             PreUpdate,
             hold_actions
                 .in_set(InputManagerSystem::ManualControl)
@@ -27,10 +34,31 @@ impl Plugin for AutopilotPlugin {
     }
 }
 
+/// Valide le premier choix de chaque menu, hors du jeu.
+const CONFIRM: &str = "confirm";
+
+fn confirm_menus(
+    options: Res<LaunchOptions>,
+    mut frames: Local<u32>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+) {
+    if !options.act.iter().any(|name| name == CONFIRM) {
+        return;
+    }
+    *frames += 1;
+    if frames.is_multiple_of(90) {
+        keys.press(KeyCode::Enter);
+    } else {
+        keys.release(KeyCode::Enter);
+    }
+}
+
 enum Held {
     Direction(Vec2),
     Hold(Action),
     Tap(Action),
+    /// Une seule pression, peu avant la première capture.
+    Once(Action),
 }
 
 fn parse(name: &str) -> Option<Held> {
@@ -44,6 +72,12 @@ fn parse(name: &str) -> Option<Held> {
         "fire" => Held::Tap(Action::Fire),
         "reload" => Held::Tap(Action::Reload),
         "dodge" => Held::Tap(Action::Dodge),
+        "interact" => Held::Once(Action::Interact),
+        "heal" => Held::Once(Action::Heal),
+        "lamp" => Held::Once(Action::Lamp),
+        "swap" => Held::Once(Action::SwapWeapon),
+        "inventory" => Held::Once(Action::Inventory),
+        "pause" => Held::Once(Action::Pause),
         _ => return None,
     })
 }
@@ -52,7 +86,11 @@ fn prepare(options: Res<LaunchOptions>, mut owner: ResMut<PointerOwner>) {
     if options.screenshot.is_some() || options.bench.is_some() || !options.act.is_empty() {
         *owner = PointerOwner::Script;
     }
-    for name in options.act.iter().filter(|name| parse(name).is_none()) {
+    for name in options
+        .act
+        .iter()
+        .filter(|name| *name != CONFIRM && parse(name).is_none())
+    {
         error!("action inconnue : {name}");
     }
 }
@@ -75,7 +113,8 @@ fn hold_actions(
                 Held::Tap(action) if frames.0.is_multiple_of(TAP_INTERVAL) => {
                     actions.press(&action);
                 }
-                Held::Tap(_) => {}
+                Held::Once(action) if frames.0 + LEAD == WARMUP_FRAMES => actions.press(&action),
+                Held::Tap(_) | Held::Once(_) => {}
             }
         }
         if movement != Vec2::ZERO {

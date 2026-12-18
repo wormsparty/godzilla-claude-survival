@@ -2,14 +2,15 @@
 
 use std::{path::PathBuf, process::ExitCode, str::FromStr};
 
-use bevy::{prelude::*, window::PresentMode};
+use bevy::{app::TaskPoolOptions, prelude::*, window::PresentMode};
 use game_client::{GameClientPlugin, dev::LaunchOptions};
 use game_core::{GameCorePlugin, monster::MonsterPhase};
 
 const USAGE: &str = "\
 Options :
-  --scene <test|style>       ouvre directement une scène
+  --scene <hospital|test|style>  ouvre directement une scène
   --seed <n>                 graine de la simulation
+  --threads <n>              nombre maximal de fils d'exécution
   --screenshot <fichier>     enregistre une capture puis quitte
   --bench <images>           mesure le temps par image puis quitte
   --phase <omen|arrival|rampage|retreat>
@@ -17,11 +18,17 @@ Options :
   --camera-offset <x,y,z>    décale la caméra de la scène
   --frames <n,écart>         plusieurs captures, espacées de ce nombre d'images
   --act <a,b,...>            tient des actions : forward back left right aim fire reload sprint dodge
+                             interact heal lamp swap inventory pause ; confirm valide les menus
   --look <droite,haut>       oriente la caméra d'épaule, en degrés
   --spawn <x,z>              place le joueur";
 
+/// Au-delà, les fils passent leur temps à se réveiller pour des tâches minuscules, souvent sur
+/// des cœurs lents : sur un i7-14700F, l'hôpital prend 24 ms par image avec 28 fils et 7 ms avec 6.
+const MAX_THREADS: usize = 6;
+
 struct Arguments {
     seed: u64,
+    threads: usize,
     launch: LaunchOptions,
 }
 
@@ -34,19 +41,30 @@ fn main() -> ExitCode {
         }
     };
     let exit = App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Ressac".into(),
-                resolution: (1920, 1080).into(),
-                present_mode: if arguments.launch.bench.is_some() {
-                    PresentMode::AutoNoVsync
-                } else {
-                    PresentMode::AutoVsync
-                },
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(TaskPoolPlugin {
+                    task_pool_options: TaskPoolOptions {
+                        max_total_threads: arguments.threads,
+                        ..default()
+                    },
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Ressac".into(),
+                        resolution: (1920, 1080).into(),
+                        // Sur le web, le jeu remplit la page. Sans effet ailleurs.
+                        fit_canvas_to_parent: true,
+                        present_mode: if arguments.launch.bench.is_some() {
+                            PresentMode::AutoNoVsync
+                        } else {
+                            PresentMode::AutoVsync
+                        },
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         .insert_resource(arguments.launch)
         .add_plugins((
             GameCorePlugin {
@@ -63,6 +81,7 @@ fn main() -> ExitCode {
 
 fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
     let mut seed = 0;
+    let mut threads = MAX_THREADS;
     let mut launch = LaunchOptions::default();
     while let Some(name) = input.next() {
         let value = input
@@ -71,6 +90,7 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
         match name.as_str() {
             "--scene" => launch.scene = Some(value),
             "--seed" => seed = number(&name, &value)?,
+            "--threads" => threads = number::<usize>(&name, &value)?.max(1),
             "--screenshot" => launch.screenshot = Some(PathBuf::from(value)),
             "--bench" => launch.bench = Some(number(&name, &value)?),
             "--blend" => launch.blend = Some(number(&name, &value)?),
@@ -103,7 +123,11 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
             _ => return Err(format!("option inconnue : {name}")),
         }
     }
-    Ok(Arguments { seed, launch })
+    Ok(Arguments {
+        seed,
+        threads,
+        launch,
+    })
 }
 
 fn numbers<T: FromStr, const N: usize>(name: &str, value: &str) -> Result<[T; N], String> {

@@ -2,11 +2,14 @@
 
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
-use game_core::{AppState, combat::WeaponCatalog, player::PlayerTuning};
+use game_core::{
+    AppState, combat::WeaponCatalog, enemies::EnemyCatalog, inventory::ItemCatalog,
+    level::LevelData, player::PlayerTuning,
+};
 
 use crate::{
-    animation::CharacterAssets, audio::SoundAssets, camera::CameraTuning, input::Bindings,
-    render::StyleAssets,
+    animation::CharacterAssets, audio::SoundAssets, camera::CameraTuning, dev::LaunchOptions,
+    input::Bindings, render::StyleAssets,
 };
 
 pub struct LoadingPlugin;
@@ -27,6 +30,9 @@ impl Plugin for LoadingPlugin {
             (
                 publish::<PlayerTuning>,
                 publish::<WeaponCatalog>,
+                publish::<ItemCatalog>,
+                publish::<EnemyCatalog>,
+                publish::<LevelData>.run_if(plays_a_level),
                 publish::<CameraTuning>,
                 publish::<Bindings>,
             ),
@@ -40,10 +46,21 @@ struct TuningAssets {
     player: Handle<PlayerTuning>,
     #[asset(path = "data/main.weapons.ron")]
     weapons: Handle<WeaponCatalog>,
+    #[asset(path = "data/main.items.ron")]
+    items: Handle<ItemCatalog>,
+    #[asset(path = "data/main.enemies.ron")]
+    enemies: Handle<EnemyCatalog>,
+    #[asset(path = "levels/hospital.level.ron")]
+    level: Handle<LevelData>,
     #[asset(path = "data/main.camera.ron")]
     camera: Handle<CameraTuning>,
     #[asset(path = "data/default.bindings.ron")]
     bindings: Handle<Bindings>,
+}
+
+/// Les scènes de test construisent leur propre décor.
+fn plays_a_level(options: Res<LaunchOptions>) -> bool {
+    matches!(options.scene.as_deref(), None | Some("hospital"))
 }
 
 trait Tuning: Asset + Resource + Clone {
@@ -63,6 +80,9 @@ macro_rules! tuning {
 tuning!(
     PlayerTuning => player,
     WeaponCatalog => weapons,
+    ItemCatalog => items,
+    EnemyCatalog => enemies,
+    LevelData => level,
     CameraTuning => camera,
     Bindings => bindings,
 );

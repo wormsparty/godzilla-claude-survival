@@ -17,7 +17,10 @@ use game_core::{
 use leafwing_input_manager::{plugin::InputManagerSystem, prelude::*};
 use serde::Deserialize;
 
-use crate::camera::{CameraTuning, ShoulderCamera};
+use crate::{
+    camera::{CameraTuning, ShoulderCamera},
+    ui::Overlay,
+};
 
 pub struct ClientInputPlugin;
 
@@ -62,6 +65,12 @@ pub enum Action {
     Reload,
     Sprint,
     Dodge,
+    Interact,
+    Heal,
+    Lamp,
+    SwapWeapon,
+    Inventory,
+    Pause,
 }
 
 /// Touches et sensibilités, chargées depuis `assets/data/default.bindings.ron`.
@@ -155,12 +164,13 @@ fn captured(cursor: &CursorOptions) -> bool {
 fn look(
     time: Res<Time>,
     bindings: Res<Bindings>,
+    overlay: Res<Overlay>,
     tuning: Option<Res<CameraTuning>>,
     window: Query<&CursorOptions, With<PrimaryWindow>>,
     players: Query<(&PlayerId, &ActionState<Action>), With<LocalPlayer>>,
     mut cameras: Query<&mut ShoulderCamera>,
 ) {
-    let Some(tuning) = tuning else {
+    let Some(tuning) = tuning.filter(|_| !overlay.is_open()) else {
         return;
     };
     let mouse_active = window.iter().any(captured);
@@ -183,6 +193,7 @@ fn write_intent(
     tuning: Res<PlayerTuning>,
     space: SpatialQuery,
     owner: Res<PointerOwner>,
+    overlay: Res<Overlay>,
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&CursorOptions, With<PrimaryWindow>>,
     cameras: Query<(&ShoulderCamera, &Transform)>,
@@ -205,6 +216,15 @@ fn write_intent(
         let Some((camera, view)) = cameras.iter().find(|(camera, _)| camera.target == *id) else {
             continue;
         };
+        if overlay.is_open() {
+            // En coop le monde continue : elle reste sur place pendant qu'on fouille son sac.
+            let aim_direction = intent.aim_direction;
+            *intent = PlayerIntent {
+                aim_direction,
+                ..default()
+            };
+            continue;
+        }
         let stick = actions.clamped_axis_pair(&Action::Move);
         let heading = Quat::from_rotation_y(camera.yaw);
         let movement = heading * Vec3::new(stick.x, 0.0, -stick.y);
@@ -215,6 +235,10 @@ fn write_intent(
         intent.fire |= actions.just_pressed(&Action::Fire) && !stray_click;
         intent.reload |= actions.just_pressed(&Action::Reload);
         intent.dodge |= actions.just_pressed(&Action::Dodge);
+        intent.interact |= actions.just_pressed(&Action::Interact);
+        intent.heal |= actions.just_pressed(&Action::Heal);
+        intent.toggle_lamp |= actions.just_pressed(&Action::Lamp);
+        intent.swap_weapon |= actions.just_pressed(&Action::SwapWeapon);
 
         let eye = tuning.body.eye(position.0);
         let sight = Ray3d::new(view.translation, camera.direction());
@@ -241,9 +265,9 @@ fn aim_from(eye: Vec3, sight: Ray3d, shooter: Entity, space: &SpatialQuery) -> V
     offset.normalize()
 }
 
-/// Échap libère la souris, un clic la reprend.
+/// La souris appartient au jeu, sauf dans un menu ou si la fenêtre perd le focus.
 fn hold_cursor(
-    keys: Res<ButtonInput<KeyCode>>,
+    overlay: Res<Overlay>,
     mouse: Res<ButtonInput<MouseButton>>,
     cameras: Query<(), With<ShoulderCamera>>,
     mut started: Local<bool>,
@@ -255,9 +279,12 @@ fn hold_cursor(
     }
     for (window, mut cursor) in &mut window {
         if captured(&cursor) {
-            if keys.just_pressed(KeyCode::Escape) || !window.focused {
+            if overlay.is_open() || !window.focused {
                 set_capture(&mut cursor, false);
             }
+        } else if overlay.is_open() {
+            // Refermer le menu rend aussitôt la souris au jeu.
+            *started = false;
         } else if window.focused && (!*started || mouse.just_pressed(MouseButton::Left)) {
             *started = true;
             set_capture(&mut cursor, true);
@@ -294,6 +321,12 @@ mod tests {
             Action::Reload,
             Action::Sprint,
             Action::Dodge,
+            Action::Interact,
+            Action::Heal,
+            Action::Lamp,
+            Action::SwapWeapon,
+            Action::Inventory,
+            Action::Pause,
         ] {
             let triggers = &bindings.buttons[&action];
             assert!(

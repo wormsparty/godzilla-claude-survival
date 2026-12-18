@@ -9,7 +9,8 @@ use bevy::{
 use game_core::{
     GameCorePlugin, NetId,
     avian3d::prelude::*,
-    combat::{Arsenal, Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
+    combat::{Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
+    inventory::{Inventory, ItemCatalog, ItemKind, Stack},
     level::GameLayer,
     player::{Dodge, PlayerId, PlayerIntent, PlayerTuning},
 };
@@ -26,6 +27,19 @@ impl Arena {
             ron::from_str(include_str!("../../../assets/data/main.player.ron")).unwrap();
         let weapons: WeaponCatalog =
             ron::from_str(include_str!("../../../assets/data/main.weapons.ron")).unwrap();
+        let items: ItemCatalog =
+            ron::from_str(include_str!("../../../assets/data/main.items.ron")).unwrap();
+        let stack = |item, count, charge| Stack {
+            item,
+            count,
+            charge,
+        };
+        let kit = [
+            stack(ItemKind::Pistol, 1, 12),
+            stack(ItemKind::PistolAmmo, 24, 0),
+            stack(ItemKind::PistolAmmo, 12, 0),
+        ];
+        let inventory = Inventory::new(8, &kit, &items);
         let height = tuning.body.center_height();
         let mut app = App::new();
         app.add_plugins((
@@ -38,6 +52,7 @@ impl Arena {
         ))
         .insert_resource(tuning)
         .insert_resource(weapons)
+        .insert_resource(items)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,
         )));
@@ -53,6 +68,7 @@ impl Arena {
                 app.world_mut()
                     .spawn((
                         PlayerId(id),
+                        inventory.clone(),
                         Transform::from_xyz(f32::from(id) * 3.0, height, 0.0),
                     ))
                     .id()
@@ -85,6 +101,10 @@ impl Arena {
     fn fire(&mut self, player: usize) {
         self.intend(player, |intent| intent.fire = true);
         self.run(0.3);
+    }
+
+    fn reserve(&self, player: usize) -> u32 {
+        self.get::<Inventory>(player).count(ItemKind::PistolAmmo)
     }
 
     fn tuning(&self) -> &PlayerTuning {
@@ -167,7 +187,7 @@ fn shooting_requires_aiming_and_spends_ammunition() {
     assert_eq!(arena.get::<Weapon>(0).loaded, 0, "rechargement en cours");
     arena.run(1.5);
     assert_eq!(arena.get::<Weapon>(0).loaded, 12);
-    assert_eq!(arena.get::<Arsenal>(0).reserve, 24);
+    assert_eq!(arena.reserve(0), 24);
 }
 
 #[test]
@@ -183,7 +203,7 @@ fn a_dodge_cancels_the_reload_without_losing_ammunition() {
     arena.run(2.0);
     let weapon = arena.get::<Weapon>(0);
     assert!(!weapon.is_reloading());
-    assert_eq!((weapon.loaded, arena.get::<Arsenal>(0).reserve), (11, 36));
+    assert_eq!((weapon.loaded, arena.reserve(0)), (11, 36));
 }
 
 #[test]
@@ -225,8 +245,8 @@ fn bullets_hurt_targets_and_stop_at_walls() {
     let shots: Vec<_> = seen.read(world.resource::<Messages<ShotFired>>()).collect();
     assert_eq!(shots.len(), 2);
     assert_eq!(shots[0].weapon, WeaponKind::Pistol);
-    assert_eq!(shots[0].impact.unwrap().target, Some(NetId(1)));
-    assert_eq!(shots[1].impact.unwrap().target, None);
+    assert_eq!(shots[0].traces[0].impact.unwrap().target, Some(NetId(1)));
+    assert_eq!(shots[1].traces[0].impact.unwrap().target, None);
     arena.run(0.1);
     let health = |entity| arena.app.world().get::<Health>(entity).unwrap().current;
     assert_eq!(health(exposed), 35.0);

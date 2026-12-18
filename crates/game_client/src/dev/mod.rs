@@ -59,13 +59,13 @@ impl Plugin for DevPlugin {
                 autopilot::AutopilotPlugin,
             ))
             .add_systems(OnEnter(AppState::InGame), apply_launch_options)
-            .add_systems(OnEnter(AppState::InGame), restart_count)
+            .add_systems(OnEnter(AppState::InGame), restart_count.run_if(run_once))
             .add_systems(
                 Update,
                 (
                     (count_frames, automatic_capture)
                         .chain()
-                        .run_if(in_state(AppState::InGame).or_else(in_state(AppState::MainMenu))),
+                        .run_if(not(in_state(AppState::Loading))),
                     (shortcuts, benchmark)
                         .after(count_frames)
                         .run_if(in_state(AppState::InGame)),

@@ -1,6 +1,6 @@
 # AGENTS.md : jeu de survie / action avec monstre géant
 
-Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2 réalisé, en attente de validation des sensations par l'utilisateur. Ensuite : M3.** Cocher les jalons au fur et à mesure.
+Ce fichier est à la fois le cahier des charges, le plan d'implémentation et les règles de travail pour tout agent ou développeur. **État : M0 et M1 terminés. M2 et M3 réalisés, en attente de validation des sensations par l'utilisateur. Ensuite : M4.** Cocher les jalons au fur et à mesure.
 
 Les noms (héroïne, ville, monstre) et les valeurs chiffrées sont des points de départ. Les valeurs doivent vivre dans des fichiers de données, pas dans le code.
 
@@ -31,7 +31,7 @@ Le jeu alterne deux rythmes :
 
 ### Hors périmètre pour cette version
 
-Portage web, réseau, doublage, monde ouvert, artisanat complexe, niveaux de difficulté multiples, manette à retour haptique avancé.
+Portage web soigné (la publication automatique existe, voir M9), réseau, doublage, monde ouvert, artisanat complexe, niveaux de difficulté multiples, manette à retour haptique avancé.
 
 ### Originalité
 
@@ -56,6 +56,9 @@ Explorer, trouver une ressource ou une clé, choisir entre combattre, contourner
 | Esquive | Espace | B |
 | Soin rapide | F | Haut |
 | Lampe | L | Bas |
+| Changer d'arme | Q | Droite |
+| Couteau | Clic gauche sans viser | RT sans viser |
+| Pause | Échap | Start |
 | Inventaire | Tab | Y |
 
 Toutes les touches sont réassignables. La caméra se resserre à la visée et évite les murs. Viser ralentit, et la dispersion diminue quand on reste immobile.
@@ -281,6 +284,20 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Tirs** : aucun écho artificiel dans les fichiers sonores, il sonnait comme un tir dans un tuyau. Deux séries issues de vrais lieux, intérieur et plein air, choisies par la ressource `Acoustics` : chaque niveau doit la fixer.
 - **Réglages** : `main.player.ron`, `main.weapons.ron`, `main.camera.ron`, `default.bindings.ron` et `ines.character.ron`. `loading.rs` les publie comme ressources à la sortie du chargement.
 
+### Survie : décisions prises en M3
+
+- **Munitions** : la réserve est ce que contient l'inventaire. `Arsenal` n'existe plus.
+- **Inventaire** : il ne change que par des messages `InventoryRequest`, traités dans `Update` pour fonctionner pendant la pause.
+- **Navigation** : deux maillages, refaits quand une porte change. Le Noyé pousse les portes, le Rampant non. Les salles sûres en sont exclues.
+- **Sauvegarde** : par le dictaphone d'une salle sûre. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
+- **Niveaux** : `assets/levels/*.level.ron` décrit murs, portes, meubles, lampes, objets et ennemis. `game_core` pose la simulation, `game_client/src/level` l'habille.
+- **Ennemis provisoires** : formes articulées par code (`creatures/`), en attendant M6. Un corps collé à la caméra est masqué.
+- **Décors fixes** : toujours passer par `InkBatch`, qui les fond par matériau et par secteur. Une lampe à ombres redessine six fois chaque entité. Seules les deux plus proches calculent la leur.
+- **Fils d'exécution** : 6 au plus (`MAX_THREADS`). Avec les 28 de la machine, l'image prenait 24 ms au lieu de 7.
+- **Menus** : `ui::Overlay` dit quel menu recouvre le jeu. Leurs touches sont fixes jusqu'aux options de M8.
+- **Police** : Noto Sans réduite au latin. Celle de Bevy n'a pas tous les accents.
+- **Reporté** : le pistolet de détresse attend M4, où il sert contre Ressac.
+
 ### Règles pour la coop future
 
 Modèle prévu : **un joueur héberge et fait autorité**, l'autre se connecte en P2P par WebRTC. C'est plus adapté à un jeu contre l'environnement qu'un rollback, qui exigerait une physique déterministe.
@@ -330,6 +347,8 @@ Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, cla
 ### [ ] M3 : Survie
 Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigation, perception, salle sûre, sauvegarde, HUD.
 **Critères :** boucle complète sur un étage d'hôpital provisoire, où économiser ses munitions est un vrai choix.
+**Vérifié le 2026-12-18 :** étage parcouru du départ à la sortie par une simulation sans fenêtre, munitions suffisantes pour 50 à 70 % des ennemis (test), sauvegarde aller-retour. En jeu, par captures : ramassage, soin, coffre, sauvegarde, reprise, mort puis reprise, écran de fin, Noyé et Rampant. Hôpital, 1080p, RTX 4060 Ti, build de dev : 4,4 à 6,8 ms par image en moyenne, 5 à 11 ms au 99e centile, hors essais calés sur 60 Hz par le compositeur.
+**Reste à valider :** une partie complète manette ou clavier en main, la tension et la rareté ressenties, le rendu des sons à l'oreille. Cocher M3 ensuite.
 
 ### [ ] M4 : Le monstre arrive
 Ressac provisoire à l'échelle, cycle complet, palette et musique synchronisées, une apparition scriptée jouable, points faibles, opportunité environnementale, dégâts persistants.
@@ -352,7 +371,7 @@ Trois phases, destruction de l'arène, marques des blessures passées, fin et g�
 **Critères :** 30 à 45 min pour une première partie, aucun blocage connu, performance tenue.
 
 ### Plus tard
-- **M9, web :** stockage navigateur, chargement progressif, tests WebGPU.
+- **M9, web :** publication anticipée à la demande de l'utilisateur : `.github/workflows/pages.yml` construit et publie sur GitHub Pages à chaque commit sur `main`, avec la page `web/index.html`. Restent : stockage navigateur, chargement progressif, tests WebGPU.
 - **M10, coop P2P :** réplication, salon, reconnexion, réanimation, équilibrage à deux.
 
 ## 9. Vérification
@@ -370,8 +389,10 @@ cargo wasm                       vérifie game_core et game_client en WASM
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>`, `--seed <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`.
+- Options de lancement en dev : `--scene <nom>` (`hospital`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`.
 - Vérifier une sensation sans clavier : `cargo dev -- --scene test --act aim,fire --frames 6,1 --screenshot <fichier>`. Le pilote automatique passe par les vraies entrées et ne capture pas la souris.
+- `--act confirm` valide les menus, pour enchaîner mort et reprise. Changer `XDG_DATA_HOME` isole la sauvegarde pendant un essai.
+- `--bench` : lancer seul et répéter. Une moyenne de 16,67 ms signifie que le compositeur a bridé la cadence, pas que le jeu est lent.
 - Raccourcis présents : F1 phase suivante du monstre, F2 palette forcée, F12 capture dans `screenshots/`. Caméra libre : WASD, E/Q, souris.
 - Raccourcis de debug visés : téléportation, invincibilité, munitions, forcer une phase du monstre, changer de palette, afficher navigation et collisions.
 - Pour un changement visuel, produire une capture et la **regarder**.
@@ -409,4 +430,4 @@ Présents : Rust 1.99.1, cibles `wasm32-unknown-unknown` et `x86_64-pc-windows-g
 
 1. **Musique :** composition par l'utilisateur, piste sous licence, ou génération par synthèse ? Un morceau provisoire suffit jusqu'à M4.
 2. **Noms** d'Inès, de Valmer et de Ressac : à confirmer.
-3. **Diffusion :** dépôt public ou privé ? Cela détermine les licences d'assets acceptables.
+3. **Diffusion :** le dépôt est public, donc aucun asset dont la licence interdit de redistribuer les fichiers bruts.

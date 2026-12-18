@@ -1,0 +1,173 @@
+// Étage provisoire de l'hôpital. Sol en mètres (x vers l'est, z vers le sud), 0° = face au nord.
+//
+//   nord  ┌ couloir nord ────────────────────────────────┐ z 2
+//         │ pharmacie │ accueil │ escalier │ archives │ bureau │ z 5
+//         ├ couloir principal ───────────────────────────┤ z 12
+//         │ chambre 1 │ 2 │ salle sûre │ chambre 3 │ bloc │ z 15
+//   sud   └──────────────────────────────────────────────┘ z 22
+//
+// Parcours : chambre 1, salle sûre, bloc (clé), pharmacie (fusil), couloir nord, bureau (badge),
+// archives (raccourci déverrouillé), escalier.
+(
+    name: "hospital",
+    bounds: ((0.0, 2.0), (36.0, 22.0)),
+    height: 3.0,
+    start: (at: (2.4, 18.6), yaw: 180.0),
+    exit: ((16.3, 5.2), (19.7, 8.4)),
+    safe_rooms: [((14.0, 15.0), (20.0, 22.0))],
+    walls: [
+        ((0.0, 2.0), (36.0, 2.0)),
+        ((0.0, 22.0), (36.0, 22.0)),
+        ((0.0, 2.0), (0.0, 22.0)),
+        ((36.0, 2.0), (36.0, 22.0)),
+        ((0.0, 5.0), (36.0, 5.0)),
+        ((0.0, 12.0), (36.0, 12.0)),
+        ((0.0, 15.0), (36.0, 15.0)),
+        ((8.0, 5.0), (8.0, 12.0)),
+        ((16.0, 5.0), (16.0, 12.0)),
+        ((20.0, 5.0), (20.0, 12.0)),
+        ((28.0, 5.0), (28.0, 12.0)),
+        ((8.0, 15.0), (8.0, 22.0)),
+        ((14.0, 15.0), (14.0, 22.0)),
+        ((20.0, 15.0), (20.0, 22.0)),
+        ((28.0, 15.0), (28.0, 22.0)),
+        // Avancées qui coupent les longues lignes de tir.
+        ((20.9, 12.0), (20.9, 13.2)),
+        ((28.6, 13.8), (28.6, 15.0)),
+        ((7.0, 12.0), (7.0, 13.1)),
+        ((15.0, 3.6), (15.0, 5.0)),
+        ((26.5, 2.0), (26.5, 3.3)),
+    ],
+    doors: [
+        (at: (5.0, 15.0)),
+        (at: (11.0, 15.0)),
+        (at: (17.0, 15.0)),
+        (at: (24.0, 15.0)),
+        (at: (32.0, 15.0)),
+        (at: (3.0, 12.0), lock: Key(PharmacyKey)),
+        (at: (5.0, 5.0)),
+        (at: (18.0, 12.0), lock: Key(StairsBadge)),
+        (at: (22.5, 5.0)),
+        (at: (24.5, 12.0), lock: BoltedFrom((24.5, 8.0))),
+        (at: (31.0, 5.0)),
+    ],
+    passages: [((12.0, 12.0), 3.6)],
+    windows: [
+        ((2.0, 22.0), 1.6), ((6.0, 22.0), 1.6),
+        ((11.0, 22.0), 1.8),
+        ((24.0, 22.0), 2.0),
+        ((31.0, 22.0), 1.6), ((34.0, 22.0), 1.6),
+        ((4.0, 2.0), 1.6), ((10.0, 2.0), 1.6), ((18.0, 2.0), 1.6), ((23.0, 2.0), 1.6), ((31.0, 2.0), 1.6),
+        ((36.0, 8.5), 1.8), ((36.0, 13.5), 1.2), ((0.0, 13.5), 1.2),
+    ],
+    props: [
+        // Chambre 1
+        (kind: Bed, at: (1.2, 20.6), size: (1.0, 0.75, 2.1)),
+        (kind: Bed, at: (6.6, 20.6), size: (1.0, 0.75, 2.1)),
+        (kind: Table, at: (2.2, 21.5), size: (0.5, 0.65, 0.45)),
+        (kind: Chair, at: (4.0, 20.9), size: (0.5, 0.9, 0.5), yaw: 25.0),
+        // Chambre 2
+        (kind: Bed, at: (9.2, 18.0), size: (2.1, 0.75, 1.0)),
+        (kind: Bed, at: (9.2, 20.5), size: (2.1, 0.75, 1.0), yaw: 14.0),
+        (kind: Table, at: (13.5, 18.2), size: (0.5, 0.65, 0.5)),
+        // Salle sûre
+        (kind: Table, at: (19.2, 18.6), size: (0.9, 0.75, 1.8)),
+        (kind: Shelf, at: (14.4, 18.0), size: (0.45, 2.0, 1.8)),
+        (kind: Chair, at: (18.2, 18.4), size: (0.5, 0.9, 0.5), yaw: 80.0),
+        // Chambre 3
+        (kind: Bed, at: (21.3, 20.5), size: (1.0, 0.75, 2.1)),
+        (kind: Bed, at: (26.7, 20.5), size: (1.0, 0.75, 2.1), yaw: -8.0),
+        (kind: Shelf, at: (27.7, 17.2), size: (0.4, 1.9, 1.6)),
+        // Bloc opératoire
+        (kind: Counter, at: (32.2, 18.8), size: (0.9, 0.95, 2.2)),
+        (kind: Table, at: (35.4, 19.5), size: (0.7, 0.9, 2.4)),
+        (kind: Shelf, at: (28.4, 20.4), size: (0.45, 1.9, 1.8)),
+        // Couloir principal
+        (kind: Gurney, at: (9.0, 14.3), size: (2.0, 0.85, 0.75), yaw: 6.0),
+        (kind: Gurney, at: (26.6, 12.7), size: (2.0, 0.85, 0.75), yaw: -10.0),
+        (kind: Rubble, at: (34.9, 12.8), size: (1.4, 0.9, 1.2), yaw: 20.0),
+        // Accueil
+        (kind: Counter, at: (12.0, 8.2), size: (3.8, 1.1, 0.7)),
+        (kind: Chair, at: (9.0, 10.4), size: (0.5, 0.9, 0.5), yaw: 90.0),
+        (kind: Chair, at: (9.0, 9.4), size: (0.5, 0.9, 0.5), yaw: 75.0),
+        (kind: Shelf, at: (12.0, 5.4), size: (2.4, 1.9, 0.45)),
+        // Pharmacie
+        (kind: Shelf, at: (2.0, 8.6), size: (2.6, 2.0, 0.5)),
+        (kind: Shelf, at: (6.0, 8.6), size: (2.6, 2.0, 0.5)),
+        (kind: Counter, at: (7.4, 10.4), size: (0.7, 1.0, 2.0)),
+        // Couloir nord
+        (kind: Rubble, at: (12.2, 2.9), size: (1.6, 1.1, 1.2), yaw: 35.0),
+        (kind: Gurney, at: (29.0, 4.3), size: (2.0, 0.85, 0.75), yaw: 4.0),
+        // Archives
+        (kind: Shelf, at: (22.0, 8.4), size: (0.5, 2.1, 3.0)),
+        (kind: Shelf, at: (26.2, 8.4), size: (0.5, 2.1, 3.0)),
+        (kind: Table, at: (27.4, 11.2), size: (0.8, 0.8, 1.2)),
+        // Bureau
+        (kind: Table, at: (32.5, 10.4), size: (2.0, 0.78, 0.9)),
+        (kind: Chair, at: (32.5, 11.3), size: (0.5, 0.9, 0.5), yaw: 190.0),
+        (kind: Shelf, at: (28.4, 8.0), size: (0.45, 2.0, 2.2)),
+        // Escalier
+        (kind: Rubble, at: (16.6, 10.8), size: (0.8, 0.6, 0.9), yaw: 15.0),
+    ],
+    lamps: [
+        (at: (4.0, 18.5), power: 0.75, shadows: true),
+        (at: (4.5, 13.5), power: 0.6),
+        (at: (11.0, 18.0), power: 0.45, flicker: true),
+        (at: (12.0, 10.0), power: 0.85, shadows: true),
+        (at: (17.0, 18.2), power: 1.25, shadows: true),
+        (at: (17.5, 13.5), power: 0.9),
+        (at: (24.0, 13.5), power: 0.5, flicker: true),
+        (at: (32.0, 18.0), power: 1.1, shadows: true),
+        (at: (33.0, 13.5), power: 0.4),
+        (at: (4.0, 10.2), power: 0.7),
+        (at: (8.0, 3.5), power: 0.45, flicker: true),
+        (at: (21.0, 3.5), power: 0.55),
+        (at: (32.0, 8.0), power: 0.8, shadows: true),
+        (at: (18.0, 7.0), power: 1.2),
+    ],
+    chests: [(at: (19.0, 21.3))],
+    recorders: [(at: (15.6, 21.4))],
+    items: [
+        // Hauteur comprise : (x, y, z).
+        (stack: (item: PistolAmmo, count: 3), at: (2.2, 0.65, 21.5)),
+        (stack: (item: PistolAmmo, count: 4), at: (19.1, 0.75, 18.2)),
+        (stack: (item: Bandage), at: (19.1, 0.75, 19.0)),
+        (stack: (item: Bandage), at: (13.5, 0.65, 18.2)),
+        (stack: (item: PistolAmmo, count: 4), at: (12.9, 1.1, 8.2)),
+        (stack: (item: Satchel), at: (26.7, 0.75, 20.0)),
+        (stack: (item: PistolAmmo, count: 2), at: (23.0, 0.0, 21.3)),
+        (stack: (item: PharmacyKey), at: (35.4, 0.9, 19.2)),
+        (stack: (item: Bandage), at: (35.4, 0.9, 20.2)),
+        (stack: (item: Shotgun, charge: 2), at: (7.35, 1.0, 10.2)),
+        (stack: (item: Shells, count: 1), at: (7.4, 1.0, 11.0)),
+        (stack: (item: MedKit), at: (1.2, 0.0, 6.2)),
+        (stack: (item: PistolAmmo, count: 3), at: (20.6, 0.0, 2.8)),
+        (stack: (item: StairsBadge), at: (32.2, 0.78, 10.4)),
+        (stack: (item: PistolAmmo, count: 2), at: (33.1, 0.78, 10.4)),
+        (stack: (item: Shells, count: 1), at: (27.4, 0.8, 11.2)),
+    ],
+    containers: [
+        (place: (at: (7.5, 17.0), yaw: 90.0), table: "ward"),
+        (place: (at: (13.5, 21.3), yaw: 0.0), table: "ward"),
+        (place: (at: (20.5, 16.6), yaw: 270.0), table: "ward"),
+        (place: (at: (28.6, 16.8), yaw: 270.0), table: "medical"),
+        (place: (at: (0.5, 10.6), yaw: 270.0), table: "medical"),
+        (place: (at: (35.5, 6.2), yaw: 90.0), table: "storage"),
+        (place: (at: (20.5, 11.2), yaw: 270.0), table: "storage"),
+    ],
+    enemies: [
+        (kind: Drowned, place: (at: (22.6, 13.9), yaw: 90.0)),
+        (kind: Drowned, place: (at: (31.5, 13.0), yaw: 200.0)),
+        (kind: Drowned, place: (at: (12.2, 9.9), yaw: 0.0)),
+        (kind: Drowned, place: (at: (12.2, 20.0), yaw: 180.0)),
+        (kind: Drowned, place: (at: (24.2, 18.8), yaw: 120.0)),
+        (kind: Drowned, place: (at: (33.8, 20.6), yaw: 250.0)),
+        (kind: Crawler, place: (at: (30.2, 18.6), yaw: 180.0), perched: true),
+        (kind: Drowned, place: (at: (11.0, 4.1), yaw: 270.0)),
+        (kind: Crawler, place: (at: (19.0, 3.4), yaw: 90.0), perched: true),
+        (kind: Crawler, place: (at: (24.2, 9.4), yaw: 180.0), perched: true),
+        (kind: Drowned, place: (at: (34.0, 7.4), yaw: 160.0)),
+        // Le retour n'est jamais tout à fait le même chemin.
+        (kind: Drowned, place: (at: (10.0, 13.2), yaw: 270.0), after: Some(StairsBadge)),
+    ],
+)

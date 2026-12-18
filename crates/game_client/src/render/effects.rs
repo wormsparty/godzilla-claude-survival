@@ -10,8 +10,6 @@ use crate::animation::{CharacterModel, WeaponMount};
 
 /// Trous de balles conservés à l'écran.
 const MAX_HOLES: usize = 48;
-/// Bouche du canon dans le repère de l'arme.
-const MUZZLE: Vec3 = Vec3::new(0.0, 0.052, -0.155);
 
 pub struct EffectsPlugin;
 
@@ -83,7 +81,7 @@ fn show_shots(
     mut shots: MessageReader<ShotFired>,
     models: Query<(Entity, &CharacterModel)>,
     players: Query<&game_core::player::PlayerId>,
-    mounts: Query<(Entity, &GlobalTransform), With<WeaponMount>>,
+    mounts: Query<(Entity, &WeaponMount, &GlobalTransform)>,
     parents: Query<&ChildOf>,
     holes: Query<(Entity, &BulletHole)>,
     mut count: Local<u32>,
@@ -94,16 +92,18 @@ fn show_shots(
         // L'arme tenue par ce joueur, sinon l'œil.
         let muzzle = mounts
             .iter()
-            .find(|(mount, _)| {
-                parents.iter_ancestors(*mount).any(|ancestor| {
-                    models.get(ancestor).is_ok_and(|(_, model)| {
-                        players.get(model.player).is_ok_and(|id| *id == shot.player)
+            .find(|(mount, held, _)| {
+                **held == WeaponMount::Gun(shot.weapon)
+                    && parents.iter_ancestors(*mount).any(|ancestor| {
+                        models.get(ancestor).is_ok_and(|(_, model)| {
+                            players.get(model.player).is_ok_and(|id| *id == shot.player)
+                        })
                     })
-                })
             })
-            .map_or(shot.origin, |(_, mount)| mount.transform_point(MUZZLE));
-        let path = shot.end - muzzle;
-        let forward = path.normalize_or(shot.direction);
+            .map_or(shot.origin, |(_, held, mount)| {
+                mount.transform_point(held.muzzle())
+            });
+        let forward = shot.direction;
         let aim = Quat::from_rotation_arc(Vec3::Y, forward);
 
         let brief = |total: f32, shrink: bool| {
@@ -141,58 +141,71 @@ fn show_shots(
             Transform::from_translation(muzzle + forward * 0.25),
             brief(0.06, false),
         ));
-        if path.length() > 2.5 {
-            // Un segment de la trajectoire suffit : l'œil complète le trait.
-            let length = (path.length() * 0.45).min(7.0);
-            let start = path.length() * 0.3;
-            commands.spawn((
-                Mesh3d(parts.cube.clone()),
-                MeshMaterial3d(parts.glow.clone()),
-                Transform::from_translation(muzzle + forward * (start + length * 0.5))
-                    .with_rotation(aim)
-                    .with_scale(Vec3::new(0.008, length, 0.008)),
-                brief(0.035, false),
-            ));
-        }
+        // Une gerbe de plombs compte déjà beaucoup d'impacts.
+        let pieces = if shot.traces.len() > 1 { 3 } else { 7 };
+        for (pellet, trace) in shot.traces.iter().enumerate() {
+            let seed = seed + pellet as f32 * 0.7;
+            let path = trace.end - muzzle;
+            let forward = path.normalize_or(shot.direction);
+            if path.length() > 2.5 {
+                // Un segment de la trajectoire suffit : l'œil complète le trait.
+                let length = (path.length() * 0.45).min(7.0);
+                let start = path.length() * 0.3;
+                commands.spawn((
+                    Mesh3d(parts.cube.clone()),
+                    MeshMaterial3d(parts.glow.clone()),
+                    Transform::from_translation(muzzle + forward * (start + length * 0.5))
+                        .with_rotation(Quat::from_rotation_arc(Vec3::Y, forward))
+                        .with_scale(Vec3::new(0.008, length, 0.008)),
+                    brief(0.035, false),
+                ));
+            }
 
-        let Some(impact) = shot.impact else {
-            continue;
-        };
-        let out = Quat::from_rotation_arc(Vec3::Z, impact.normal);
-        let on_target = impact.target.is_some();
-        for piece in 0..7 {
-            let angle = piece as f32 * 2.4 + seed;
-            let spread = Vec3::new(angle.cos(), angle.sin(), 0.0) * (0.5 + 0.13 * piece as f32);
-            let velocity = out * (spread + Vec3::Z * (1.4 + 0.3 * (angle * 3.1).sin())) * 1.5;
-            let size = 0.018 + 0.012 * (angle * 1.9).sin().abs();
-            let material = if on_target { &parts.ink } else { &parts.dust };
-            commands.spawn((
-                Mesh3d(parts.cube.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(impact.point + impact.normal * 0.03)
-                    .with_rotation(Quat::from_rotation_x(angle))
-                    .with_scale(Vec3::splat(size)),
-                Debris(velocity),
-                brief(0.42, true),
-            ));
-        }
-        // Une cible mobile emporterait son trou : seul le décor est marqué.
-        if !on_target {
-            commands.spawn((
-                Mesh3d(parts.disc.clone()),
-                MeshMaterial3d(parts.ink.clone()),
-                Transform::from_translation(impact.point + impact.normal * 0.004)
-                    .with_rotation(out * Quat::from_rotation_z(seed))
-                    .with_scale(Vec3::splat(0.032)),
-                BulletHole(*count),
-                DespawnOnExit(AppState::InGame),
-            ));
+            let Some(impact) = trace.impact else {
+                continue;
+            };
+            let out = Quat::from_rotation_arc(Vec3::Z, impact.normal);
+            let on_target = impact.target.is_some();
+            for piece in 0..pieces {
+                let angle = piece as f32 * 2.4 + seed;
+                let spread = Vec3::new(angle.cos(), angle.sin(), 0.0) * (0.5 + 0.13 * piece as f32);
+                let velocity = out * (spread + Vec3::Z * (1.4 + 0.3 * (angle * 3.1).sin())) * 1.5;
+                let size = 0.018 + 0.012 * (angle * 1.9).sin().abs();
+                let material = if on_target { &parts.ink } else { &parts.dust };
+                commands.spawn((
+                    Mesh3d(parts.cube.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::from_translation(impact.point + impact.normal * 0.03)
+                        .with_rotation(Quat::from_rotation_x(angle))
+                        .with_scale(Vec3::splat(size)),
+                    Debris(velocity),
+                    brief(0.42, true),
+                ));
+            }
+            // Une cible mobile emporterait son trou : seul le décor est marqué.
+            if !on_target {
+                commands.spawn((
+                    Mesh3d(parts.disc.clone()),
+                    MeshMaterial3d(parts.ink.clone()),
+                    Transform::from_translation(impact.point + impact.normal * 0.004)
+                        .with_rotation(out * Quat::from_rotation_z(seed))
+                        .with_scale(Vec3::splat(0.032)),
+                    BulletHole(*count),
+                    DespawnOnExit(AppState::InGame),
+                ));
+            }
         }
     }
-    if holes.iter().len() > MAX_HOLES
-        && let Some((oldest, _)) = holes.iter().min_by_key(|(_, hole)| hole.0)
-    {
-        commands.entity(oldest).despawn();
+    let excess = holes.iter().len().saturating_sub(MAX_HOLES);
+    if excess > 0 {
+        let mut oldest: Vec<_> = holes
+            .iter()
+            .map(|(entity, hole)| (hole.0, entity))
+            .collect();
+        oldest.sort();
+        for (_, entity) in &oldest[..excess] {
+            commands.entity(*entity).despawn();
+        }
     }
 }
 

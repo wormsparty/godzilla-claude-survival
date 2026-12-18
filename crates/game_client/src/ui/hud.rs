@@ -3,10 +3,15 @@
 use bevy::prelude::*;
 use game_core::{
     AppState,
-    combat::{Aim, Arsenal, DamageDealt, Weapon, WeaponCatalog},
-    player::{PlayerId, PlayerIntent},
+    combat::{Aim, DamageDealt, Health, KnifeBroke, PlayerHurt, Weapon, WeaponCatalog},
+    interaction::{Chest, Container, Focus, Interacted, Outcome, Pickup, Recorder},
+    inventory::{Inventory, ItemUsed},
+    level::{Door, Lock},
+    player::{Condition, PlayerId, PlayerIntent, PlayerTuning, Vitals},
+    save::{SaveDone, SaveOutcome},
 };
 
+use super::{Overlay, Texts, item_key};
 use crate::{
     input::LocalPlayer,
     render::{InkCamera, InkStyle, PaletteBlend, StyleAssets},
@@ -22,7 +27,12 @@ impl Plugin for HudPlugin {
         app.add_systems(OnEnter(AppState::InGame), spawn_hud)
             .add_systems(
                 Update,
-                (update_reticle, update_ammunition, update_hit_mark, tint)
+                (
+                    (update_reticle, update_ammunition, update_hit_mark),
+                    (update_prompt, say, update_frame, update_treatment)
+                        .run_if(resource_exists::<PlayerTuning>),
+                    tint,
+                )
                     .run_if(in_state(AppState::InGame)),
             );
     }
@@ -40,6 +50,26 @@ struct HitMark(f32);
 
 #[derive(Component)]
 struct Ammunition;
+
+/// Ce que fera la touche « interagir ».
+#[derive(Component)]
+struct Prompt;
+
+/// Phrase brève en bas de l'écran, et temps d'affichage restant.
+#[derive(Component)]
+struct Saying(f32);
+
+/// Cadre d'encre qui se referme avec les blessures.
+#[derive(Component, Default)]
+struct Frame {
+    shock: f32,
+    width: f32,
+}
+
+#[derive(Component)]
+struct TreatmentBar;
+
+const SAYING_SECONDS: f32 = 3.2;
 
 /// Élément coloré avec le ton clair de la palette. Les formes ont un filet d'encre autour.
 #[derive(Component)]
@@ -105,6 +135,62 @@ fn spawn_hud(mut commands: Commands) {
                 ));
             }
         });
+    for (kind, bottom, size) in [(0, 24.0, 26.0), (1, 12.0, 26.0)] {
+        let mut line = commands.spawn((
+            Light,
+            Text::default(),
+            TextFont {
+                font_size: FontSize::Px(size),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            TextShadow {
+                offset: Vec2::splat(2.0),
+                color: Color::BLACK,
+            },
+            TextLayout::justify(Justify::Center),
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                bottom: percent(bottom),
+                ..default()
+            },
+            Visibility::Hidden,
+            DespawnOnExit(AppState::InGame),
+        ));
+        if kind == 0 {
+            line.insert(Prompt);
+        } else {
+            line.insert(Saying(0.0));
+        }
+    }
+    commands.spawn((
+        Frame::default(),
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        BorderColor::all(Color::BLACK),
+        GlobalZIndex(-1),
+        DespawnOnExit(AppState::InGame),
+    ));
+    commands.spawn((
+        TreatmentBar,
+        Light,
+        Node {
+            position_type: PositionType::Absolute,
+            left: percent(45),
+            bottom: percent(20),
+            height: px(5),
+            ..default()
+        },
+        BackgroundColor(Color::WHITE),
+        Outline::new(px(1.5), px(0), Color::BLACK),
+        Visibility::Hidden,
+        DespawnOnExit(AppState::InGame),
+    ));
     commands.spawn((
         Ammunition,
         Light,
@@ -163,15 +249,19 @@ fn update_reticle(
 
 fn update_ammunition(
     catalog: Option<Res<WeaponCatalog>>,
-    players: Query<(&Aim, &Weapon, &Arsenal), With<LocalPlayer>>,
+    players: Query<(&Aim, &Weapon, &Inventory), With<LocalPlayer>>,
     mut texts: Query<(&mut Text, &mut Visibility), With<Ammunition>>,
 ) {
-    let (Some((aim, weapon, arsenal)), Some(_)) = (players.iter().next(), catalog) else {
+    let (Some((aim, weapon, inventory)), Some(catalog)) = (players.iter().next(), catalog) else {
         return;
     };
+    let reserve = catalog
+        .weapons
+        .get(&weapon.kind)
+        .map_or(0, |spec| inventory.count(spec.ammunition));
     for (mut text, mut visibility) in &mut texts {
         visibility.set_if_neq(shown(aim.raised > 0.0 || weapon.is_reloading()));
-        let label = format!("{} / {}", weapon.loaded, arsenal.reserve);
+        let label = format!("{} / {reserve}", weapon.loaded);
         if text.0 != label {
             text.0 = label;
         }
@@ -194,6 +284,155 @@ fn update_hit_mark(
             (mark.0 - time.delta_secs()).max(0.0)
         };
         visibility.set_if_neq(shown(mark.0 > 0.0));
+    }
+}
+
+fn update_prompt(
+    overlay: Res<Overlay>,
+    texts: Texts,
+    players: Query<&Focus, With<LocalPlayer>>,
+    pickups: Query<&Pickup>,
+    doors: Query<&Door>,
+    containers: Query<(), With<Container>>,
+    chests: Query<(), With<Chest>>,
+    recorders: Query<(), With<Recorder>>,
+    mut prompts: Query<(&mut Text, &mut Visibility), With<Prompt>>,
+) {
+    let target = players
+        .iter()
+        .find_map(|focus| focus.0)
+        .filter(|_| !overlay.is_open());
+    let label = target.and_then(|target| {
+        Some(if let Ok(pickup) = pickups.get(target) {
+            let mut name = texts.get(item_key(pickup.0.item));
+            if pickup.0.count > 1 {
+                name = format!("{name} x {}", pickup.0.count);
+            }
+            texts.with("hud.take", &name)
+        } else if let Ok(door) = doors.get(target) {
+            texts.get(match (door.open, door.lock) {
+                (true, _) => "hud.close",
+                (false, Lock::Free) => "hud.open",
+                (false, _) => "hud.unlock",
+            })
+        } else if containers.contains(target) {
+            texts.get("hud.search")
+        } else if chests.contains(target) {
+            texts.get("hud.chest")
+        } else if recorders.contains(target) {
+            texts.get("hud.save")
+        } else {
+            return None;
+        })
+    });
+    for (mut text, mut visibility) in &mut prompts {
+        visibility.set_if_neq(shown(label.is_some()));
+        if let Some(label) = &label
+            && text.0 != *label
+        {
+            text.0.clone_from(label);
+        }
+    }
+}
+
+/// Met en mots le résultat des actions du joueur.
+fn say(
+    time: Res<Time>,
+    texts: Texts,
+    players: Query<&PlayerId, With<LocalPlayer>>,
+    mut interactions: MessageReader<Interacted>,
+    mut saves: MessageReader<SaveDone>,
+    mut uses: MessageReader<ItemUsed>,
+    mut knives: MessageReader<KnifeBroke>,
+    mut lines: Query<(&mut Saying, &mut Text, &mut Visibility)>,
+) {
+    let local = |id: &PlayerId| players.iter().any(|player| player == id);
+    let mut line = None;
+    for event in interactions.read().filter(|event| local(&event.player)) {
+        let name = |item| texts.get(item_key(item));
+        line = match event.outcome {
+            Outcome::Took(stack) => Some(texts.with("say.took", &name(stack.item))),
+            Outcome::Full(_) => Some(texts.get("say.full")),
+            Outcome::Searched(Some(stack)) => Some(texts.with("say.found", &name(stack.item))),
+            Outcome::Searched(None) => Some(texts.get("say.empty")),
+            Outcome::Unlocked(key) => Some(texts.with("say.unlocked", &name(key))),
+            Outcome::Locked(key) => Some(texts.with("say.locked", &name(key))),
+            Outcome::Bolted => Some(texts.get("say.bolted")),
+            Outcome::Unbolted => Some(texts.get("say.unbolted")),
+            Outcome::DoorOpened | Outcome::DoorClosed | Outcome::ChestOpened => continue,
+        };
+    }
+    for done in saves.read().filter(|done| local(&done.player)) {
+        line = Some(texts.get(match done.outcome {
+            SaveOutcome::Saved => "say.saved",
+            SaveOutcome::Forbidden => "say.unsafe",
+            SaveOutcome::Failed => "say.save_failed",
+        }));
+    }
+    for used in uses.read().filter(|used| local(&used.player)) {
+        line = Some(texts.with("say.used", &texts.get(item_key(used.item))));
+    }
+    if knives.read().any(|event| local(&event.player)) {
+        line = Some(texts.get("say.knife_broke"));
+    }
+    for (mut saying, mut text, mut visibility) in &mut lines {
+        saying.0 = (saying.0 - time.delta_secs()).max(0.0);
+        if let Some(line) = &line {
+            saying.0 = SAYING_SECONDS;
+            text.0.clone_from(line);
+        }
+        visibility.set_if_neq(shown(saying.0 > 0.0));
+    }
+}
+
+/// Pas de jauge : l'encre gagne les bords de l'image, par paliers, et sursaute à chaque coup.
+fn update_frame(
+    time: Res<Time>,
+    tuning: Res<PlayerTuning>,
+    players: Query<(&PlayerId, &Health), With<LocalPlayer>>,
+    mut hits: MessageReader<PlayerHurt>,
+    mut frames: Query<(&mut Frame, &mut Node)>,
+) {
+    let struck = hits
+        .read()
+        .any(|hit| players.iter().any(|(id, _)| *id == hit.player));
+    let Some((_, health)) = players.iter().next() else {
+        return;
+    };
+    let rest = match tuning.vitals.condition(health) {
+        Condition::Good => 0.0,
+        Condition::Hurt => 10.0,
+        // Une respiration lente, jamais un clignotement.
+        Condition::Critical => 26.0 + 8.0 * (time.elapsed_secs() * 2.2).sin(),
+    };
+    for (mut frame, mut node) in &mut frames {
+        if struck {
+            frame.shock = 46.0;
+        }
+        frame.shock.smooth_nudge(&0.0, 4.0, time.delta_secs());
+        frame.width.smooth_nudge(&rest, 3.0, time.delta_secs());
+        let width = frame.width + frame.shock;
+        let border = UiRect::all(px(if width < 0.5 { 0.0 } else { width }));
+        if node.border != border {
+            node.border = border;
+        }
+    }
+}
+
+fn update_treatment(
+    tuning: Res<PlayerTuning>,
+    players: Query<&Vitals, With<LocalPlayer>>,
+    mut bars: Query<(&mut Node, &mut Visibility), With<TreatmentBar>>,
+) {
+    let progress = players
+        .iter()
+        .find_map(|vitals| vitals.treatment)
+        .map(|(_, elapsed)| elapsed / tuning.vitals.treatment_seconds);
+    for (mut node, mut visibility) in &mut bars {
+        visibility.set_if_neq(shown(progress.is_some()));
+        if let Some(progress) = progress {
+            node.width = percent(10.0 * progress.min(1.0));
+        }
     }
 }
 

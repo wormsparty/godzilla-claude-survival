@@ -8,6 +8,8 @@
 | `audio/pistol_indoor_*.ogg` (acoustique) | [Small pistol gunshot indoors](https://freesound.org/s/402789/), aperçu MP3 | acidsnowflake | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Mélangé aux prises ci-dessus, par `tools/audio/gunshot.py` |
 | `audio/pistol_reload.ogg` | [Handgun Reload Sound Effect](https://opengameart.org/content/handgun-reload-sound-effect) | zer0_sol | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Calage, corps relevé, saturation légère, par `tools/audio/handling.py` |
 | `audio/pistol_dry.ogg` | [Pistol Dry Fire (Bersa BP9CC 9x19)](https://freesound.org/s/467183/), aperçu MP3 | Sophia O. Caldwell (Sophia_C), https://industrialgradenerd.com | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), **crédit obligatoire au générique** | Calage, corps relevé, saturation légère, par `tools/audio/handling.py` |
+| `audio/shotgun_1.ogg`, `audio/shotgun_2.ogg`, `audio/shotgun_reload.ogg` | Dérivés des enregistrements de pistolet ci-dessus | Mêmes auteurs | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | Ralentis, superposés et alourdis par `tools/audio/survival.py` |
+| `fonts/noto_sans_medium.ttf` | [Noto Sans Medium 2.015](https://github.com/notofonts/latin-greek-cyrillic) | The Noto Project Authors | [SIL OFL 1.1](https://scripts.sil.org/OFL), texte dans `fonts/OFL.txt` | Réduite aux caractères latins |
 
 Licences vérifiées le 2026-12-18 sur les pages des packs et dans les fichiers de licence des archives.
 
@@ -16,7 +18,7 @@ Licences vérifiées le 2026-12-18 sur les pages des packs et dans les fichiers 
 | Fichier | Généré par |
 |---|---|
 | `models/pistol.glb` | `tools/blender/pistol.py` |
-| `audio/*.ogg`, sauf `pistol_*` | `tools/audio/sfx.py`, par synthèse, sans échantillon externe |
+| `audio/*.ogg`, sauf `pistol_*` et `shotgun_*` | `tools/audio/sfx.py` et `tools/audio/survival.py`, par synthèse, sans échantillon externe |
 | Hachures et ciel | code de `game_client/src/render` |
 
 ## Régénérer Inès

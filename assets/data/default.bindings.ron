@@ -7,6 +7,12 @@
         Reload: (keys: [KeyR], pad: [West]),
         Sprint: (keys: [ShiftLeft], pad: [LeftThumb]),
         Dodge: (keys: [Space], pad: [East]),
+        Interact: (keys: [KeyE], pad: [South]),
+        Heal: (keys: [KeyF], pad: [DPadUp]),
+        Lamp: (keys: [KeyL], pad: [DPadDown]),
+        SwapWeapon: (keys: [KeyQ], pad: [DPadRight]),
+        Inventory: (keys: [Tab], pad: [North]),
+        Pause: (keys: [Escape], pad: [Start]),
     },
     // Degrés par pixel de souris, puis degrés par seconde au stick.
     mouse_sensitivity: 0.075,

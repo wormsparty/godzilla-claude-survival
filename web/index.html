@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ressac</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0B0F12; color: #E9E4CF; }
+    canvas { display: block; outline: none; }
+    #status {
+      position: fixed; inset: 0; display: grid; place-content: center;
+      padding: 2rem; text-align: center; font: 1.2rem/1.5 system-ui, sans-serif;
+    }
+    #status[hidden] { display: none; }
+    #credits {
+      position: fixed; right: 1rem; bottom: 1rem;
+      color: #E9E4CF; font: .9rem system-ui, sans-serif;
+    }
+  </style>
+</head>
+<body>
+  <div id="status" role="status">Chargement…</div>
+  <a id="credits" href="assets/CREDITS.md">Crédits</a>
+  <script type="module">
+    const status = document.getElementById("status");
+    const fail = (text) => { status.hidden = false; status.textContent = text; };
+
+    // Les navigateurs gardent l'audio muet jusqu'au premier geste : on le réveille alors.
+    const contexts = [];
+    const Original = window.AudioContext;
+    if (Original) {
+      window.AudioContext = class extends Original {
+        constructor(...options) { super(...options); contexts.push(this); }
+      };
+      for (const gesture of ["pointerdown", "keydown"]) {
+        addEventListener(gesture, () => {
+          for (const context of contexts) {
+            if (context.state === "suspended") context.resume();
+          }
+        }, true);
+      }
+    }
+
+    // Le canvas apparaît quand le moteur démarre ; le lien des crédits gênerait ensuite la partie.
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector("canvas")) return;
+      observer.disconnect();
+      status.hidden = true;
+      addEventListener("pointerdown", () => document.getElementById("credits").remove(), { once: true });
+    }).observe(document.body, { childList: true, subtree: true });
+
+    if (!navigator.gpu) {
+      fail("Ce jeu a besoin de WebGPU, absent de ce navigateur. Essayez une version récente de Chrome ou d'Edge.");
+    } else {
+      try {
+        const { default: init } = await import("./game.js");
+        await init();
+      } catch (error) {
+        // winit quitte le point d'entrée par cette exception : le jeu tourne normalement.
+        if (!String(error).includes("Using exceptions for control flow")) {
+          console.error(error);
+          fail("Le jeu n'a pas pu démarrer. Le détail est dans la console du navigateur.");
+        }
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+# Construit la version web et la publie sur GitHub Pages à chaque commit poussé sur main.
+# Prérequis, une seule fois : Settings > Pages > Source = « GitHub Actions ».
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Un nouveau commit remplace le build en cours.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Installer Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Un échec tardif ne doit pas faire recompiler Bevy au prochain essai.
+          cache-on-failure: true
+
+      # L'outil doit avoir exactement la version de la bibliothèque.
+      - name: Lire la version de wasm-bindgen
+        id: bindgen
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+
+      - name: Compiler
+        run: cargo build --locked --release -p game_app --target wasm32-unknown-unknown
+
+      - name: Assembler le site
+        run: |
+          mkdir site
+          wasm-bindgen --target web --no-typescript --remove-name-section \
+            --out-dir site --out-name game \
+            target/wasm32-unknown-unknown/release/game_app.wasm
+          cp web/index.html site/
+          cp -r assets site/assets
+          du -sh site site/*
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

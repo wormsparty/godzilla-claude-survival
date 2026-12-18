@@ -3,7 +3,10 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
-use game_core::{NetId, avian3d::prelude::*, combat::Health, level::GameLayer, player::PlayerId};
+use game_core::{
+    NetId, avian3d::prelude::*, combat::Health, inventory::Inventory, level::GameLayer,
+    player::PlayerId,
+};
 
 use super::scenes::Stage;
 use crate::{input::LocalPlayer, render::InkMaterial};
@@ -26,7 +29,7 @@ pub struct Dummy {
 
 type Ink = MeshMaterial3d<InkMaterial>;
 
-pub fn spawn(stage: &mut Stage, at: Vec2) {
+pub fn spawn(stage: &mut Stage, at: Vec2, kit: Inventory) {
     let cube = stage.meshes.add(Cuboid::default());
     let floor = stage.ink(0.95, 0.0);
     let wall = stage.ink(0.8, 0.0);
@@ -256,9 +259,12 @@ pub fn spawn(stage: &mut Stage, at: Vec2) {
             });
     }
 
-    stage
-        .commands
-        .spawn((PLAYER, LocalPlayer, Transform::from_xyz(at.x, 1.05, at.y)));
+    stage.commands.spawn((
+        PLAYER,
+        LocalPlayer,
+        kit,
+        Transform::from_xyz(at.x, 1.05, at.y),
+    ));
 }
 
 pub fn animate_targets(
