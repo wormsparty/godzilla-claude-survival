@@ -11,7 +11,12 @@ use game_core::{
 };
 use serde::Deserialize;
 
-use crate::{animation::CharacterModel, monster::Tremor, render::InkCamera};
+use crate::{
+    animation::CharacterModel,
+    monster::Tremor,
+    render::InkCamera,
+    settings::{Settings, fraction},
+};
 
 pub struct ClientCameraPlugin;
 
@@ -188,6 +193,7 @@ fn follow(
     time: Res<Time>,
     tuning: Res<CameraTuning>,
     body: Res<PlayerTuning>,
+    settings: Res<Settings>,
     space: SpatialQuery,
     players: Query<(&PlayerId, &Transform, &Aim, &Momentum, &Dodge), Without<ShoulderCamera>>,
     mut cameras: Query<(&mut ShoulderCamera, &mut Transform, &mut Projection)>,
@@ -300,7 +306,7 @@ fn follow(
             // `blend` est déjà lissé : un second lissage retarderait la fin du zoom.
             let fov =
                 tuning.explore.fov.lerp(tuning.aim.fov, blend) + tuning.sprint_fov * camera.running;
-            lens.fov = fov.to_radians();
+            lens.fov = (fov + settings.field_of_view as f32).to_radians();
         }
     }
 }
@@ -309,6 +315,7 @@ fn follow(
 fn shake(
     time: Res<Time>,
     tuning: Res<CameraTuning>,
+    settings: Res<Settings>,
     mut tremors: MessageReader<Tremor>,
     mut cameras: Query<(&mut ShoulderCamera, &mut Transform)>,
 ) {
@@ -322,7 +329,10 @@ fn shake(
         }
     }
     for (mut camera, mut view) in &mut cameras {
-        let size = camera.tremor * rules.intensity * rules.degrees.to_radians();
+        let size = camera.tremor
+            * rules.intensity
+            * fraction(settings.camera_shake)
+            * rules.degrees.to_radians();
         let sway = Vec3::new(
             (t * 31.0).sin() + 0.6 * (t * 47.0 + 1.0).sin(),
             0.7 * (t * 27.0 + 2.0).sin() + 0.4 * (t * 41.0).sin(),
@@ -456,6 +466,7 @@ mod tests {
             ron::from_str::<PlayerTuning>(include_str!("../../../../assets/data/main.player.ron"))
                 .unwrap(),
         )
+        .init_resource::<Settings>()
         .add_systems(Update, follow);
         app.finish();
         app.cleanup();

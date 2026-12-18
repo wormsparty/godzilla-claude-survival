@@ -19,6 +19,7 @@ use serde::Deserialize;
 
 use crate::{
     camera::{CameraTuning, ShoulderCamera},
+    settings::Settings,
     ui::Overlay,
 };
 
@@ -47,6 +48,13 @@ impl Plugin for ClientInputPlugin {
                 .run_if(resource_equals(PointerOwner::Player)),
         )
         .add_systems(OnExit(AppState::InGame), release_cursor);
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            Update,
+            follow_browser
+                .before(hold_cursor)
+                .run_if(in_state(AppState::InGame)),
+        );
     }
 }
 
@@ -165,6 +173,7 @@ fn look(
     time: Res<Time>,
     bindings: Res<Bindings>,
     overlay: Res<Overlay>,
+    settings: Res<Settings>,
     tuning: Option<Res<CameraTuning>>,
     window: Query<&CursorOptions, With<PrimaryWindow>>,
     players: Query<(&PlayerId, &ActionState<Action>), With<LocalPlayer>>,
@@ -178,10 +187,15 @@ fn look(
         for mut camera in cameras.iter_mut().filter(|camera| camera.target == *id) {
             let stick = actions.clamped_axis_pair(&Action::LookStick);
             let stick = stick * stick.length().powf(bindings.stick_curve - 1.0);
-            let mut turn = stick * bindings.stick_speed * time.delta_secs();
+            let mut turn = stick
+                * bindings.stick_speed
+                * settings.look(settings.stick_sensitivity)
+                * time.delta_secs();
             if mouse_active {
                 let mouse = actions.axis_pair(&Action::LookMouse);
-                turn += Vec2::new(mouse.x, -mouse.y) * bindings.mouse_sensitivity;
+                turn += Vec2::new(mouse.x, -mouse.y)
+                    * bindings.mouse_sensitivity
+                    * settings.look(settings.mouse_sensitivity);
             }
             let scale = 1f32.lerp(bindings.aim_sensitivity, camera.aim_blend);
             camera.turn(turn * scale, &tuning);
@@ -288,6 +302,35 @@ fn hold_cursor(
         } else if window.focused && (!*started || mouse.just_pressed(MouseButton::Left)) {
             *started = true;
             set_capture(&mut cursor, true);
+        }
+    }
+}
+
+/// Échap rend la souris au navigateur sans prévenir le jeu : on ouvre alors la pause.
+#[cfg(target_arch = "wasm32")]
+fn follow_browser(
+    time: Res<Time<Real>>,
+    mut overlay: ResMut<Overlay>,
+    mut seen: Local<bool>,
+    mut waiting: Local<f32>,
+    mut window: Query<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    /// Secondes laissées au navigateur pour accorder la capture.
+    const PATIENCE: f32 = 1.0;
+    for mut cursor in &mut window {
+        if !captured(&cursor) {
+            (*seen, *waiting) = (false, 0.0);
+        } else if crate::platform::is_pointer_locked() {
+            *seen = true;
+        } else {
+            *waiting += time.delta_secs();
+            if *seen && !overlay.is_open() {
+                *overlay = Overlay::Pause;
+            }
+            // Refusée, par exemple juste après Échap : le prochain clic la redemandera.
+            if *seen || *waiting > PATIENCE {
+                set_capture(&mut cursor, false);
+            }
         }
     }
 }

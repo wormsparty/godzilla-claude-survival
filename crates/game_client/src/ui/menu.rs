@@ -8,7 +8,7 @@ use game_core::{
 };
 use leafwing_input_manager::prelude::ActionState;
 
-use super::{Localized, Overlay, OverlaySystems};
+use super::{Localized, Overlay, OverlaySystems, curtain::Curtain};
 use crate::input::{Action, LocalPlayer};
 
 pub struct MenuPlugin;
@@ -16,7 +16,7 @@ pub struct MenuPlugin;
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<MenuSound>()
-            .add_systems(OnEnter(AppState::MainMenu), show_title)
+            .add_systems(OnEnter(AppState::MainMenu), title_camera)
             .add_systems(OnEnter(AppState::GameOver), show_game_over)
             .add_systems(OnEnter(AppState::Ending), show_ending)
             .add_systems(
@@ -25,12 +25,17 @@ impl Plugin for MenuPlugin {
                     toggle_pause
                         .in_set(OverlaySystems::Toggle)
                         .run_if(in_state(AppState::InGame)),
+                    show_title
+                        .in_set(OverlaySystems::Draw)
+                        .run_if(in_state(AppState::MainMenu)),
                     show_pause
                         .in_set(OverlaySystems::Draw)
                         .run_if(in_state(AppState::InGame)),
                     (move_choice, paint_choices, apply_choice)
                         .chain()
-                        .after(OverlaySystems::Draw),
+                        .after(OverlaySystems::Draw)
+                        // Le choix est fait : l'écran s'éteint.
+                        .run_if(|curtain: Res<Curtain>| !curtain.is_closing()),
                 ),
             );
     }
@@ -75,7 +80,15 @@ impl MenuInput<'_, '_> {
     }
 
     pub fn confirm(&self) -> bool {
-        self.pressed(&[KeyCode::KeyE, KeyCode::Enter], GamepadButton::South)
+        // Alt+Entrée et Ctrl+Entrée changent de plein écran.
+        use KeyCode::*;
+        let shortcut = [AltLeft, AltRight, ControlLeft, ControlRight];
+        !self.keys.any_pressed(shortcut)
+            && self.pressed(&[KeyCode::KeyE, KeyCode::Enter], GamepadButton::South)
+    }
+
+    pub fn back(&self) -> bool {
+        self.pressed(&[KeyCode::Escape], GamepadButton::East)
     }
 
     pub fn combine(&self) -> bool {
@@ -118,6 +131,7 @@ enum Choice {
     NewGame,
     Load,
     Resume,
+    Options,
     Title,
     Quit,
 }
@@ -128,6 +142,7 @@ impl Choice {
             Self::NewGame => "menu.new",
             Self::Load => "menu.load",
             Self::Resume => "menu.resume",
+            Self::Options => "menu.options",
             Self::Title => "menu.title",
             Self::Quit => "menu.quit",
         }
@@ -137,18 +152,26 @@ impl Choice {
 /// Liste affichée : choix sélectionné parmi `len`.
 #[derive(Component)]
 pub struct ChoiceList {
-    selected: usize,
+    pub selected: usize,
     len: usize,
     /// Choix affiché mais indisponible.
     disabled: Option<usize>,
 }
 
 impl ChoiceList {
-    /// Nouvelle partie, charger, quitter : on charge par défaut, s'il y a de quoi.
+    pub fn new(len: usize) -> Self {
+        Self {
+            selected: 0,
+            len,
+            disabled: None,
+        }
+    }
+
+    /// Nouvelle partie, charger, options, quitter : on charge par défaut, s'il y a de quoi.
     fn title(has_save: bool) -> Self {
         Self {
             selected: usize::from(has_save),
-            len: 3,
+            len: 4,
             disabled: (!has_save).then_some(1),
         }
     }
@@ -166,12 +189,15 @@ impl ChoiceList {
 
 /// Rang d'un choix dans sa liste.
 #[derive(Component)]
-struct Rank(usize);
+pub struct Rank(pub usize);
 
 #[derive(Component)]
 struct PauseScreen;
 
-fn text(size: f32) -> impl Bundle {
+#[derive(Component)]
+struct TitleScreen;
+
+pub fn text(size: f32) -> impl Bundle {
     (
         TextFont {
             font_size: FontSize::Px(size),
@@ -190,11 +216,7 @@ fn screen(
 ) -> Entity {
     commands
         .spawn((
-            ChoiceList {
-                selected: 0,
-                len: choices.len(),
-                disabled: None,
-            },
+            ChoiceList::new(choices.len()),
             GlobalZIndex(20),
             BackgroundColor(Color::srgba(0.03, 0.05, 0.06, shade)),
             Node {
@@ -235,11 +257,29 @@ fn screen(
         .id()
 }
 
-fn show_title(mut commands: Commands, slot: Res<SaveSlot>) {
+fn title_camera(mut commands: Commands) {
     commands.spawn((Camera2d, DespawnOnExit(AppState::MainMenu)));
-    let choices = [Choice::NewGame, Choice::Load, Choice::Quit];
+}
+
+fn show_title(
+    mut commands: Commands,
+    slot: Res<SaveSlot>,
+    overlay: Res<Overlay>,
+    screens: Query<Entity, With<TitleScreen>>,
+) {
+    if overlay.is_open() {
+        for entity in &screens {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+    if !screens.is_empty() {
+        return;
+    }
+    let choices = [Choice::NewGame, Choice::Load, Choice::Options, Choice::Quit];
     let menu = screen(&mut commands, "title.name", None, &choices, 1.0);
     commands.entity(menu).insert((
+        TitleScreen,
         ChoiceList::title(slot.load().is_some()),
         DespawnOnExit(AppState::MainMenu),
     ));
@@ -287,6 +327,8 @@ fn toggle_pause(
     if players.iter().any(|a| a.just_pressed(&Action::Pause)) {
         *overlay = match *overlay {
             Overlay::Closed => Overlay::Pause,
+            // L'écran des options gère lui-même son retour.
+            Overlay::Options => return,
             _ => Overlay::Closed,
         };
     }
@@ -303,7 +345,7 @@ fn show_pause(
             &mut commands,
             "pause.heading",
             Some("pause.keys"),
-            &[Choice::Resume, Choice::Title, Choice::Quit],
+            &[Choice::Resume, Choice::Options, Choice::Title, Choice::Quit],
             0.88,
         );
         commands
@@ -316,7 +358,7 @@ fn show_pause(
     }
 }
 
-fn move_choice(
+pub fn move_choice(
     mut input: MenuInput,
     mut lists: Query<&mut ChoiceList>,
     ranks: Query<(&Rank, &ComputedNode, &UiGlobalTransform)>,
@@ -341,7 +383,7 @@ fn move_choice(
     }
 }
 
-fn paint_choices(
+pub fn paint_choices(
     lists: Query<(&ChoiceList, &Children), Changed<ChoiceList>>,
     mut choices: Query<(&Rank, &mut TextColor, &mut BackgroundColor)>,
 ) {
@@ -372,6 +414,7 @@ fn apply_choice(
     slot: Res<SaveSlot>,
     mut overlay: ResMut<Overlay>,
     mut next: ResMut<NextState<AppState>>,
+    mut curtain: ResMut<Curtain>,
     mut exit: MessageWriter<AppExit>,
     mut sounds: MessageWriter<MenuSound>,
 ) {
@@ -396,16 +439,17 @@ fn apply_choice(
         match choice {
             Choice::NewGame => {
                 commands.remove_resource::<PendingRestore>();
-                next.set(AppState::Loading);
+                curtain.close();
             }
             Choice::Load => {
                 let Some(game) = slot.load() else {
                     continue;
                 };
                 commands.insert_resource(PendingRestore(game));
-                next.set(AppState::Loading);
+                curtain.close();
             }
             Choice::Resume => *overlay = Overlay::Closed,
+            Choice::Options => *overlay = Overlay::Options,
             Choice::Title => {
                 *overlay = Overlay::Closed;
                 next.set(AppState::MainMenu);
@@ -436,8 +480,8 @@ mod tests {
         // Sans sauvegarde, « charger » se voit mais ne se choisit pas.
         let mut fresh = ChoiceList::title(false);
         assert_eq!(fresh.selected, 0);
-        assert_eq!((fresh.after(0), fresh.after(1), fresh.after(-1)), (0, 2, 2));
+        assert_eq!((fresh.after(0), fresh.after(1), fresh.after(-1)), (0, 2, 3));
         fresh.selected = 2;
-        assert_eq!((fresh.after(-1), fresh.after(1)), (0, 0));
+        assert_eq!((fresh.after(-1), fresh.after(1)), (0, 3));
     }
 }

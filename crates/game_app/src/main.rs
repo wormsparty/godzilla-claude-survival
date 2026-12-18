@@ -9,9 +9,8 @@ use bevy::{
         RenderPlugin,
         settings::{WgpuFeatures, WgpuSettings},
     },
-    window::PresentMode,
 };
-use game_client::{GameClientPlugin, dev::LaunchOptions};
+use game_client::{GameClientPlugin, dev::LaunchOptions, settings::Settings};
 use game_core::{GameCorePlugin, monster::MonsterPhase};
 
 const USAGE: &str = "\
@@ -31,7 +30,7 @@ Options :
                              interact heal lamp swap inventory pause turn nod ; confirm valide les menus
   --look <droite,haut>       oriente la caméra d'épaule, en degrés
   --spawn <x,z>              place le joueur
-  --size <largeur,hauteur>   taille de la fenêtre, par exemple 3440,1440";
+  --size <largeur,hauteur>   fenêtre de cette taille, par exemple 3440,1440";
 
 /// Au-delà, les fils passent leur temps à se réveiller pour des tâches minuscules, souvent sur
 /// des cœurs lents : sur un i7-14700F, l'hôpital prend 24 ms par image avec 28 fils et 7 ms avec 6.
@@ -50,6 +49,16 @@ fn main() -> ExitCode {
             eprintln!("{message}\n\n{USAGE}");
             return ExitCode::from(2);
         }
+    };
+    let launch = &arguments.launch;
+    let scripted = launch.size.is_some()
+        || launch.screenshot.is_some()
+        || launch.bench.is_some()
+        || !launch.act.is_empty();
+    let settings = if scripted {
+        Settings::for_script(launch.bench.is_none())
+    } else {
+        Settings::load()
     };
     let exit = App::new()
         .add_plugins(
@@ -77,16 +86,14 @@ fn main() -> ExitCode {
                         resolution: arguments.launch.size.unwrap_or((1920, 1080)).into(),
                         // Sur le web, le jeu remplit la page. Sans effet ailleurs.
                         fit_canvas_to_parent: true,
-                        present_mode: if arguments.launch.bench.is_some() {
-                            PresentMode::AutoNoVsync
-                        } else {
-                            PresentMode::AutoVsync
-                        },
+                        mode: settings.window_mode(),
+                        present_mode: settings.present_mode(),
                         ..default()
                     }),
                     ..default()
                 }),
         )
+        .insert_resource(settings)
         .insert_resource(arguments.launch)
         .add_plugins((
             GameCorePlugin {

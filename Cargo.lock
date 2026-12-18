@@ -3284,6 +3284,7 @@ dependencies = [
  "rand_pcg 0.9.0",
  "ron",
  "serde",
+ "web-sys",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ use bevy::{
         fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin},
         tonemapping::{DebandDither, Tonemapping},
     },
+    light::cluster::{ClusterConfig, ClusterZConfig, GlobalClusterSettings},
     prelude::*,
     render::{RenderApp, extract_component::ExtractComponent, render_resource::ShaderType},
     shader::ShaderRef,
@@ -20,6 +21,7 @@ pub struct InkPostPlugin;
 impl Plugin for InkPostPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(FullscreenMaterialPlugin::<InkPost>::default())
+            .add_systems(Update, bound_clusters)
             .add_systems(
                 PostUpdate,
                 update_ink_post
@@ -35,6 +37,8 @@ impl Plugin for InkPostPlugin {
     Camera3d,
     Camera = Camera { clear_color: ClearColorConfig::Custom(EMPTY), ..default() },
     Hdr,
+    // Bevy ne l'ajoute sinon qu'une image plus tard, hors de portée de `bound_clusters`.
+    ClusterConfig,
     Msaa = Msaa::Off,
     Tonemapping = Tonemapping::None,
     DebandDither = DebandDither::Disabled,
@@ -42,6 +46,28 @@ impl Plugin for InkPostPlugin {
     InkPost
 )]
 pub struct InkCamera;
+
+/// Sans storage buffer, donc en WebGL2, la liste « quelles lampes dans quelle tuile » tient dans
+/// 16 384 entrées. Au-delà, les dernières tuiles, en bas à droite, restent noires. Bevy ne réduit
+/// alors sa grille qu'une image sur deux, d'où un clignotement : on la borne donc d'avance.
+const SMALL_GRID_TILES: u32 = 512;
+
+fn bound_clusters(
+    limits: Option<Res<GlobalClusterSettings>>,
+    mut cameras: Query<&mut ClusterConfig, Added<InkCamera>>,
+) {
+    if limits.is_none_or(|limits| limits.supports_storage_buffers) {
+        return;
+    }
+    for mut config in &mut cameras {
+        *config = ClusterConfig::FixedZ {
+            total: SMALL_GRID_TILES,
+            z_slices: 8,
+            z_config: ClusterZConfig::default(),
+            dynamic_resizing: false,
+        };
+    }
+}
 
 /// Profondeur nulle : rien n'a été dessiné ici, la passe finale y peint le ciel.
 const EMPTY: Color = Color::LinearRgba(LinearRgba::new(2.0, 0.0, 0.0, 0.0));
@@ -133,4 +159,32 @@ fn stain(blend: &PaletteBlend, camera: &Camera, transform: &GlobalTransform) -> 
     // La tache doit être absente à 0 et couvrir tout l'écran à 1, quelle que soit sa douceur.
     let front = (-(softness + 0.3)).lerp(2.7 + softness, blend.value);
     Vec4::new(origin.x, origin.y, front, softness)
+}
+
+#[cfg(test)]
+mod tests {
+    use game_core::level::{BlockKind, LevelData};
+
+    use super::*;
+
+    #[test]
+    fn no_level_can_overflow_the_small_grid() {
+        const ENTRIES: u32 = 16_384;
+        // Lampes torches, tir, explosion, et de la marge.
+        const SPARE: usize = 8;
+        for text in [
+            include_str!("../../../../assets/levels/hospital.level.ron"),
+            include_str!("../../../../assets/levels/street.level.ron"),
+            include_str!("../../../../assets/levels/avenue.level.ron"),
+        ] {
+            let level: LevelData = ron::from_str(text).unwrap();
+            let street = level
+                .blocks
+                .iter()
+                .filter(|block| block.kind == BlockKind::StreetLamp);
+            // Au pire, chaque lampe touche toutes les tuiles.
+            let lights = (level.lamps.len() + street.count() + SPARE) as u32;
+            assert!(lights * SMALL_GRID_TILES <= ENTRIES, "{}", level.name);
+        }
+    }
 }

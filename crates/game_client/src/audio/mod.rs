@@ -27,9 +27,11 @@ use crate::{
 
 mod giant;
 mod music;
+mod volume;
 
 pub use giant::GiantSounds;
 pub use music::{MusicAssets, MusicTuning};
+use volume::Effects;
 
 pub struct ClientAudioPlugin;
 
@@ -38,6 +40,7 @@ impl Plugin for ClientAudioPlugin {
         app.init_resource::<Acoustics>();
         app.add_plugins((
             bevy_kira_audio::AudioPlugin,
+            volume::VolumePlugin,
             music::MusicPlugin,
             giant::GiantAudioPlugin,
         ))
@@ -170,7 +173,7 @@ pub struct SoundAssets {
 /// Sons brefs, placés une fois pour toutes par rapport à l'auditeur.
 #[derive(bevy::ecs::system::SystemParam)]
 struct Speaker<'w, 's> {
-    audio: Res<'w, Audio>,
+    audio: Res<'w, AudioChannel<Effects>>,
     listener: Query<'w, 's, &'static GlobalTransform, With<InkCamera>>,
     space: SpatialQuery<'w, 's>,
     /// Varie la hauteur : deux sons identiques à la suite s'entendent.
@@ -461,7 +464,11 @@ fn body_sounds(
     }
 }
 
-fn menu_sounds(sounds: Res<SoundAssets>, audio: Res<Audio>, mut events: MessageReader<MenuSound>) {
+fn menu_sounds(
+    sounds: Res<SoundAssets>,
+    audio: Res<AudioChannel<Effects>>,
+    mut events: MessageReader<MenuSound>,
+) {
     for event in events.read() {
         let sound = match event {
             MenuSound::Move => &sounds.menu_move,
@@ -474,7 +481,11 @@ fn menu_sounds(sounds: Res<SoundAssets>, audio: Res<Audio>, mut events: MessageR
 #[derive(Resource)]
 struct Ambience(Handle<AudioInstance>);
 
-fn start_ambience(mut commands: Commands, sounds: Res<SoundAssets>, audio: Res<Audio>) {
+fn start_ambience(
+    mut commands: Commands,
+    sounds: Res<SoundAssets>,
+    audio: Res<AudioChannel<Effects>>,
+) {
     let fade = AudioTween::linear(std::time::Duration::from_secs(3));
     let instance = audio
         .play(sounds.ambience.clone())

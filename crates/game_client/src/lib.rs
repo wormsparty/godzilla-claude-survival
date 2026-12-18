@@ -14,6 +14,7 @@ pub mod loading;
 pub mod monster;
 pub mod platform;
 pub mod render;
+pub mod settings;
 pub mod ui;
 
 pub struct GameClientPlugin;
@@ -26,6 +27,7 @@ impl Plugin for GameClientPlugin {
             .is_some_and(|options| options.scene.is_some());
         app.insert_resource(platform::save_slot(trial))
             .add_plugins((
+                settings::SettingsPlugin,
                 loading::LoadingPlugin,
                 render::InkRenderPlugin,
                 camera::ClientCameraPlugin,

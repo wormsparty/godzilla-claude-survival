@@ -41,6 +41,19 @@
       }
     }
 
+    // Mouvements bruts de la souris, comme sur desktop, là où le navigateur sait les fournir.
+    const plainLock = Element.prototype.requestPointerLock;
+    let rawMouse = true;
+    Element.prototype.requestPointerLock = function () {
+      if (!rawMouse) return plainLock.call(this);
+      const request = plainLock.call(this, { unadjustedMovement: true });
+      return request?.catch ? request.catch((error) => {
+        if (error.name !== "NotSupportedError") throw error;
+        rawMouse = false;
+        return plainLock.call(this);
+      }) : request;
+    };
+
     // Le canvas apparaît quand le moteur démarre ; le lien des crédits gênerait ensuite la partie.
     new MutationObserver((_, observer) => {
       if (!document.querySelector("canvas")) return;

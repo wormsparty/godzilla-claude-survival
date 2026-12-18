@@ -14,7 +14,7 @@ use game_core::{
     },
 };
 
-use super::Speaker;
+use super::{Speaker, volume::Effects};
 use crate::{monster::Rumble, render::InkCamera};
 
 pub struct GiantAudioPlugin;
@@ -180,7 +180,7 @@ fn car_alarm(
     sounds: Res<GiantSounds>,
     phase: Res<MonsterPhase>,
     encounter: Res<Encounter>,
-    audio: Res<Audio>,
+    audio: Res<AudioChannel<Effects>>,
     alarm: Option<Res<Alarm>>,
     mut instances: ResMut<Assets<AudioInstance>>,
     cameras: Query<&GlobalTransform, With<InkCamera>>,

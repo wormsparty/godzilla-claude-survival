@@ -12,7 +12,10 @@ use game_core::{
 };
 use serde::Deserialize;
 
-use super::Ambience;
+use super::{
+    Ambience,
+    volume::{Effects, Music},
+};
 
 const STEMS: usize = 5;
 const SILENCE: f32 = -60.0;
@@ -28,7 +31,6 @@ impl Plugin for MusicPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(RonAssetPlugin::<MusicTuning>::new("music.ron"))
             .init_resource::<Score>()
-            .add_audio_channel::<Music>()
             .add_systems(
                 Update,
                 (conduct, align)
@@ -40,10 +42,6 @@ impl Plugin for MusicPlugin {
             .add_systems(OnExit(AppState::InGame), silence);
     }
 }
-
-/// Canal réservé aux pistes : l'arrêter ne coupe aucun effet.
-#[derive(Resource)]
-struct Music;
 
 #[derive(AssetCollection, Resource)]
 pub struct MusicAssets {
@@ -174,7 +172,7 @@ fn conduct(
     tuning: Res<MusicTuning>,
     assets: Res<MusicAssets>,
     music: Res<AudioChannel<Music>>,
-    audio: Res<Audio>,
+    audio: Res<AudioChannel<Effects>>,
     ambience: Option<Res<Ambience>>,
     mut score: ResMut<Score>,
     mut instances: ResMut<Assets<AudioInstance>>,

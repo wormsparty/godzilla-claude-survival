@@ -15,6 +15,7 @@ pub mod ink_material;
 pub mod kit;
 pub mod palette;
 pub mod post;
+pub mod scale;
 pub mod style;
 
 pub use ink_material::{InkExtension, InkMaterial, InkParams};
@@ -35,6 +36,7 @@ impl Plugin for InkRenderPlugin {
             ink_material::InkMaterialPlugin,
             palette::PalettePlugin,
             post::InkPostPlugin,
+            scale::ScalePlugin,
             effects::EffectsPlugin,
         ));
     }

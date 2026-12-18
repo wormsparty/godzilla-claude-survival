@@ -18,12 +18,12 @@ pub struct FileStorage(PathBuf);
 #[cfg(not(target_arch = "wasm32"))]
 impl FileStorage {
     /// `None` si le système n'indique aucun dossier où écrire.
-    pub fn in_user_folder() -> Option<Self> {
+    fn in_user_folder(name: &str) -> Option<Self> {
         let folder = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let data = folder("XDG_DATA_HOME")
             .or_else(|| folder("APPDATA"))
             .or_else(|| folder("HOME").map(|home| home.join(".local/share")))?;
-        Some(Self(data.join("ressac/partie.ron")))
+        Some(Self(data.join("ressac").join(name)))
     }
 }
 
@@ -54,11 +54,67 @@ pub fn save_slot(trial: bool) -> SaveSlot {
         return SaveSlot::default();
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(storage) = FileStorage::in_user_folder() {
+    if let Some(storage) = FileStorage::in_user_folder("partie.ron") {
         return SaveSlot::new(storage);
     }
     SaveSlot::default()
 }
+
+/// Options du joueur, à côté de la sauvegarde sur desktop, dans le navigateur sur le web.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_settings() -> Option<String> {
+    FileStorage::in_user_folder(SETTINGS)?.read()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_settings(text: &str) -> Result<(), String> {
+    FileStorage::in_user_folder(SETTINGS)
+        .ok_or("aucun dossier où écrire")?
+        .write(text)
+}
+
+const SETTINGS: &str = "options.ron";
+
+#[cfg(target_arch = "wasm32")]
+mod browser {
+    use super::SETTINGS;
+
+    fn document() -> Option<web_sys::Document> {
+        web_sys::window()?.document()
+    }
+
+    /// Absent si le navigateur refuse le stockage, en navigation privée par exemple.
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    /// Le site partage son stockage avec les autres pages du même domaine.
+    fn key() -> String {
+        format!("ressac/{SETTINGS}")
+    }
+
+    pub fn read_settings() -> Option<String> {
+        storage()?.get_item(&key()).ok()?
+    }
+
+    pub fn write_settings(text: &str) -> Result<(), String> {
+        storage()
+            .ok_or("stockage du navigateur indisponible")?
+            .set_item(&key(), text)
+            .map_err(|error| format!("{error:?}"))
+    }
+
+    pub fn is_fullscreen() -> bool {
+        document().is_some_and(|document| document.fullscreen_element().is_some())
+    }
+
+    pub fn is_pointer_locked() -> bool {
+        document().is_some_and(|document| document.pointer_lock_element().is_some())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use browser::{is_fullscreen, is_pointer_locked, read_settings, write_settings};
 
 /// Capture la fenêtre dans un fichier, puis exécute `then`.
 pub fn capture_window(

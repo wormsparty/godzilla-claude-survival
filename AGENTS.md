@@ -303,13 +303,13 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Inventaire** : il ne change que par des messages `InventoryRequest`, traités dans `Update` pour fonctionner pendant la pause.
 - **Navigation** : deux maillages, refaits quand une porte change. Le Noyé pousse les portes, le Rampant non. Les salles sûres en sont exclues.
 - **Sauvegarde** : chaque niveau déclare ses `checkpoints`, des zones qui enregistrent à leur premier passage. Elles attendent qu'aucun ennemi ne traque le joueur. Une seule sauvegarde, que le premier point de contrôle d'une nouvelle partie remplace.
-- **Écran titre** : `New Game`, `Load Game`, `Quit`. `Load Game` est présélectionné s'il y a une sauvegarde, grisé sinon. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
+- **Écran titre** : `New Game`, `Load Game`, `Options`, `Quit`. `Load Game` est présélectionné s'il y a une sauvegarde, grisé sinon. `SaveSlot` cache le stockage : fichier `ressac/partie.ron` du dossier de données sur desktop, mémoire sur le web jusqu'à M9.
 - **Niveaux** : `assets/levels/*.level.ron` décrit murs, portes, meubles, lampes, objets et ennemis. `game_core` pose la simulation, `game_client/src/level` l'habille.
 - **Ennemis provisoires** : formes articulées par code (`creatures/`), en attendant M6. Un corps collé à la caméra est masqué.
 - **Décors fixes** : toujours passer par `InkBatch`, qui les fond par matériau et par secteur. Une lampe à ombres redessine six fois chaque entité. Seules les deux plus proches calculent la leur.
 - **Tri des objets visibles sur le processeur** : `main.rs` retire la capacité `INDIRECT_FIRST_INSTANCE`. La préparation par le GPU, vue par vue, prenait 7 ms par image dans l'hôpital, avec des pointes au-delà de 10 ms, contre moins de 4 ms sans elle. À réévaluer si un niveau dépasse quelques milliers d'objets.
 - **Fils d'exécution** : 6 au plus (`MAX_THREADS`). Avec les 28 de la machine, l'image prenait 24 ms au lieu de 7.
-- **Menus** : `ui::Overlay` dit quel menu recouvre le jeu. Leurs touches sont fixes jusqu'aux options de M8.
+- **Menus** : `ui::Overlay` dit quel menu recouvre le jeu. Leurs touches sont fixes, la réassignation reste à faire en M8.
 - **Police** : Noto Sans réduite au latin. Celle de Bevy n'a pas tous les accents.
 - **Reporté** : le pistolet de détresse, voir M4.
 
@@ -335,6 +335,18 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Orientation** : `heading` permet à Ressac de surgir d'un autre côté que le nord. Les gestes de `pose` sont décrits face au sud puis tournés. `ruins` limite les façades qu'il abat.
 - **Avenue** : `avenue.level.ron`, provisoire, suit la rue. Il y vient du nord ou du sud. Le métro et les rues hautes attendent M6 ; la simulation remplace les rues hautes par l'avenue sans garantie.
 - **Réglages** : `main.director.ron`.
+
+### Options : décisions prises le 2026-12-18
+
+- Demandées par l'utilisateur avant M8. Ouvertes depuis le titre et la pause, elles agissent aussitôt. Restent pour M8 : réassignation des touches, aide à la visée, taille du texte, maintien ou bascule.
+- **Plein écran** par défaut sur desktop. F11, Alt+Entrée ou Ctrl+Entrée le changent, aussi dans le navigateur, qui ne l'accorde que sur un geste.
+- **`Render Resolution`** réduit la 3D seule (`render/scale.rs`), l'interface reste nette. Wayland ne laisse pas un jeu changer le mode de l'écran.
+- **Volumes** : `audio/volume.rs` pose un gain par canal, `Music` et `Effects`. Ne pas utiliser `set_volume` de `bevy_kira_audio`, qui écrase le volume propre à chaque son. Ne pas jouer de son sur le canal `Audio`, qui échappe aux réglages.
+- **Stockage** : `settings.rs`, fichier `ressac/options.ron` sur desktop, `localStorage` sur le web. `--size`, `--screenshot`, `--bench` et `--act` les ignorent et ouvrent une fenêtre ordinaire.
+- **Souris sur le web** : Firefox sous Wayland tronque chaque mouvement au pixel entier quand la souris est capturée. Mesuré avec Firefox 162 : 400 pas de 0,7 px donnent 0, contre 280 dans Chromium ou dans Firefox en X11. Les données sont perdues avant la page, le jeu ne peut pas les retrouver. `web/index.html` demande les mouvements bruts (`unadjustedMovement`), refusés sous Linux par les deux navigateurs, puis se replie sur la capture ordinaire.
+- **Lampes sur le web** : WebGL2 limite à 16 384 les couples lampe et tuile d'écran. Au-delà, le bas droit de l'image restait noir une image sur deux. `bound_clusters` (`render/post.rs`) fixe une petite grille, sûre jusqu'à 32 lampes par niveau, marge comprise (test `no_level_can_overflow_the_small_grid`). Pour reproduire les limites du web en natif : `WGPU_SETTINGS_PRIO=webgl2`.
+- **Fondu au noir** : `ui/curtain.rs` ferme l'écran avant de charger, affiche `Loading`, puis se rouvre en jeu. Pour charger depuis un menu, appeler `Curtain::close`, pas `NextState`.
+- **Échap sur le web** rend la souris au navigateur sans prévenir le jeu : `follow_browser` ouvre alors la pause.
 
 ### Règles pour la coop future
 
@@ -387,7 +399,7 @@ Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, cla
 Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigation, perception, salle sûre, sauvegarde, HUD.
 **Critères :** boucle complète sur un étage d'hôpital provisoire, où économiser ses munitions est un vrai choix.
 **Vérifié le 2026-12-18 :** étage parcouru du départ à la sortie par une simulation sans fenêtre, munitions suffisantes pour 50 à 70 % des ennemis (test), sauvegarde aller-retour. En jeu, par captures : ramassage, soin, coffre, sauvegarde, reprise, mort puis reprise, écran de fin, Noyé et Rampant. Hôpital, 1080p, RTX 4060 Ti, build de dev : 4,4 à 6,8 ms par image en moyenne, 5 à 11 ms au 99e centile, hors essais calés sur 60 Hz par le compositeur.
-**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. La barre noire en bas à droite était très probablement la bande sombre des murs, à 1 m du sol, qui traversait ce coin en visant l'horizon : elle est retirée, à confirmer par l'utilisateur. Les ennemis ne lui plaisent pas : modèles définitifs en M6. Coffre jugé inutile, retiré. Munitions jugées trop rares : avec 60 % de balles au but, l'étage ne couvrait que 52 % des ennemis. Il en couvre 64 %.
+**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. La barre noire en bas à droite, propre au web, venait des tuiles de lumière (voir « Lampes sur le web »), et non de la bande sombre des murs retirée d'abord. Les ennemis ne lui plaisent pas : modèles définitifs en M6. Coffre jugé inutile, retiré. Munitions jugées trop rares : avec 60 % de balles au but, l'étage ne couvrait que 52 % des ennemis. Il en couvre 64 %.
 **Reste à valider :** une partie complète manette ou clavier en main, la tension et la rareté ressenties, le rendu des sons à l'oreille. Cocher M3 ensuite.
 
 ### [ ] M4 : Le monstre arrive

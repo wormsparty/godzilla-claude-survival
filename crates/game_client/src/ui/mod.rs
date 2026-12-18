@@ -1,8 +1,10 @@
 //! Interface : textes localisés, menus, inventaire, HUD.
 
+mod curtain;
 mod hud;
 mod inventory;
 mod menu;
+mod options;
 
 use bevy::{
     ecs::system::SystemParam, platform::collections::HashMap, prelude::*, reflect::TypePath,
@@ -17,8 +19,10 @@ impl Plugin for ClientUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             RonAssetPlugin::<Locale>::new("locale.ron"),
+            curtain::CurtainPlugin,
             hud::HudPlugin,
             menu::MenuPlugin,
+            options::OptionsPlugin,
             inventory::InventoryUiPlugin,
         ))
         .init_resource::<Overlay>()
@@ -46,6 +50,8 @@ pub enum Overlay {
     Closed,
     Inventory,
     Pause,
+    /// Aussi ouvert depuis l'écran titre.
+    Options,
 }
 
 impl Overlay {
@@ -170,12 +176,15 @@ mod tests {
         // Chaque clé citée dans le code de l'interface doit exister.
         let sources = [
             include_str!("menu.rs"),
+            include_str!("curtain.rs"),
             include_str!("inventory.rs"),
             include_str!("hud.rs"),
+            include_str!("options.rs"),
         ];
         for word in sources.iter().flat_map(|source| source.split('"')) {
             let families = [
-                "title.", "menu.", "over.", "ending.", "pause.", "bag.", "refusal.", "hud.", "say.",
+                "title.", "menu.", "over.", "ending.", "pause.", "bag.", "refusal.", "hud.",
+                "say.", "options.",
             ];
             if families.iter().any(|family| word.starts_with(family)) {
                 assert!(locale.texts.contains_key(word), "texte manquant : {word}");
