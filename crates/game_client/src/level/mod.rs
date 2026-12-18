@@ -745,6 +745,8 @@ fn dress_furniture(
                 (v(0.0, s.y, 0.0), v(s.x + 0.04, 0.05, s.z + 0.04), 1.2, 0.0),
                 (v(0.0, 0.3, -s.z / 2.0), v(s.x - 0.08, 0.34, 0.03), 1.1, 0.0),
                 (v(0.0, 0.3, -s.z / 2.0 - 0.03), v(0.2, 0.03, 0.03), 0.2, 0.0),
+                // Logement du tiroir, caché par sa façade tant qu'il est fermé.
+                (v(0.0, 0.72, -s.z / 2.0), v(s.x - 0.1, 0.28, 0.01), 0.1, 0.0),
             ],
         );
         let (front, handle) = (
@@ -752,6 +754,15 @@ fn dress_furniture(
             kit.cube(v(0.2, 0.03, 0.03)),
         );
         let (pale, dark) = (kit.ink(1.3, 0.0), kit.ink(0.2, 0.0));
+        // Caisse derrière la façade. Fermée, elle disparaît dans le corps du meuble.
+        let side = s.x / 2.0 - 0.07;
+        let tray = [
+            (v(0.0, -0.11, 0.15), v(s.x - 0.12, 0.02, 0.3)),
+            (v(-side, -0.02, 0.15), v(0.02, 0.2, 0.3)),
+            (v(side, -0.02, 0.15), v(0.02, 0.2, 0.3)),
+        ]
+        .map(|(at, size)| (kit.cube(size), Transform::from_translation(at)));
+        let wood = kit.ink(0.8, 0.0);
         commands.entity(entity).with_children(|parent| {
             parent
                 .spawn((
@@ -762,6 +773,9 @@ fn dress_furniture(
                 .with_children(|drawer| {
                     drawer.spawn((front, pale, Transform::default()));
                     drawer.spawn((handle, dark, Transform::from_xyz(0.0, 0.0, -0.03)));
+                    for (mesh, at) in tray {
+                        drawer.spawn((mesh, wood.clone(), at));
+                    }
                 });
         });
     }
