@@ -46,12 +46,4 @@
             ),
         ),
     },
-    knife: (
-        damage: 20.0,
-        reach: 1.5,
-        arc: 60.0,
-        seconds: 0.62,
-        strike_at: 0.2,
-        move_speed: 0.9,
-    ),
 )

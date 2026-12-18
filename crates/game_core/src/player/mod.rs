@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppState,
-    combat::{Aim, Health, Melee, PlayerHurt, Weapon, WeaponCatalog},
+    combat::{Aim, Health, PlayerHurt, Weapon, WeaponCatalog},
     data::RonAssetPlugin,
     interaction::Focus,
     inventory::{Inventory, ItemCatalog, ItemKind, ItemUsed},
@@ -195,7 +195,6 @@ impl BodyTuning {
     Dodge,
     Momentum,
     Aim,
-    Melee,
     Vitals,
     Lamp,
     Focus,
@@ -433,7 +432,7 @@ fn suffer(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
     mut hits: MessageReader<PlayerHurt>,
-    mut players: Query<(&PlayerId, &mut Health, &mut Vitals, &mut Weapon, &mut Melee)>,
+    mut players: Query<(&PlayerId, &mut Health, &mut Vitals, &mut Weapon)>,
     mut died: MessageWriter<PlayerDied>,
     mut next: Option<ResMut<NextState<AppState>>>,
 ) {
@@ -446,7 +445,7 @@ fn suffer(
         }
     }
     for hit in hits.read() {
-        let Some((id, mut health, mut vitals, mut weapon, mut melee)) =
+        let Some((id, mut health, mut vitals, mut weapon)) =
             players.iter_mut().find(|player| *player.0 == hit.player)
         else {
             continue;
@@ -459,7 +458,6 @@ fn suffer(
         vitals.grace = tuning.vitals.grace_seconds;
         vitals.treatment = None;
         weapon.cancel_reload();
-        melee.0 = None;
         if health.current <= 0.0 {
             vitals.dead_for = Some(0.0);
             died.write(PlayerDied { player: *id });
@@ -498,7 +496,6 @@ fn treat(
         &PlayerId,
         &PlayerIntent,
         &Dodge,
-        &Melee,
         &mut Weapon,
         &mut Health,
         &mut Vitals,
@@ -506,9 +503,7 @@ fn treat(
     )>,
     mut used: MessageWriter<ItemUsed>,
 ) {
-    for (id, intent, dodge, melee, mut weapon, mut health, mut vitals, mut inventory) in
-        &mut players
-    {
+    for (id, intent, dodge, mut weapon, mut health, mut vitals, mut inventory) in &mut players {
         if let Some((item, elapsed)) = vitals.treatment {
             let elapsed = elapsed + time.delta_secs();
             vitals.treatment = (!dodge.is_active()).then_some((item, elapsed));
@@ -521,7 +516,6 @@ fn treat(
             }
         } else if intent.heal
             && vitals.hands_free()
-            && melee.0.is_none()
             && !dodge.is_active()
             && health.current < health.max
             && let Some(item) = inventory.best_heal(health.max - health.current, &items)
@@ -615,12 +609,10 @@ fn pivoted(current: Vec3, wanted: Vec3, limit: f32) -> Vec3 {
 fn steer(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
-    weapons: Option<Res<WeaponCatalog>>,
     mut players: Query<(
         &PlayerIntent,
         &Dodge,
         &Weapon,
-        &Melee,
         &Vitals,
         &Health,
         &mut Momentum,
@@ -628,8 +620,7 @@ fn steer(
     )>,
 ) {
     let movement = &tuning.movement;
-    for (intent, dodge, weapon, melee, vitals, health, mut momentum, mut controller) in &mut players
-    {
+    for (intent, dodge, weapon, vitals, health, mut momentum, mut controller) in &mut players {
         if let Some((direction, elapsed)) = dodge.current {
             let speed = if elapsed < tuning.dodge.seconds {
                 tuning.dodge.speed
@@ -645,8 +636,6 @@ fn steer(
                 } else {
                     0.0
                 }
-            } else if melee.0.is_some() {
-                weapons.as_ref().map_or(0.0, |w| w.knife.move_speed)
             } else if intent.aiming {
                 movement.aim_speed
             } else if weapon.is_reloading() {
@@ -680,12 +669,12 @@ fn steer(
 fn turn(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
-    mut players: Query<(&PlayerIntent, &Dodge, &Melee, &mut Facing)>,
+    mut players: Query<(&PlayerIntent, &Dodge, &mut Facing)>,
 ) {
-    for (intent, dodge, melee, mut facing) in &mut players {
+    for (intent, dodge, mut facing) in &mut players {
         let (direction, speed) = if let Some((direction, _)) = dodge.current {
             (direction, tuning.movement.aim_turn_speed)
-        } else if intent.aiming || melee.0.is_some() {
+        } else if intent.aiming {
             (intent.aim_direction, tuning.movement.aim_turn_speed)
         } else {
             (intent.direction(), tuning.movement.turn_speed)

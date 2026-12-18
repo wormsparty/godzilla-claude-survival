@@ -9,7 +9,7 @@ use bevy::{
 use game_core::{
     GameCorePlugin, NetId,
     avian3d::prelude::*,
-    combat::{Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
+    combat::{DryFired, Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
     inventory::{Inventory, ItemCatalog, ItemKind, Stack},
     level::GameLayer,
     player::{Dodge, Momentum, PlayerId, PlayerIntent, PlayerTuning},
@@ -177,17 +177,46 @@ fn shooting_requires_aiming_and_spends_ammunition() {
 
     arena.intend(0, |intent| intent.aiming = true);
     arena.run(0.5);
-    for _ in 0..13 {
+    for _ in 0..4 {
         arena.fire(0);
     }
-    assert_eq!(arena.get::<Weapon>(0).loaded, 0);
+    assert_eq!(arena.get::<Weapon>(0).loaded, 8);
 
     arena.intend(0, |intent| intent.reload = true);
     arena.run(0.5);
-    assert_eq!(arena.get::<Weapon>(0).loaded, 0, "rechargement en cours");
+    assert_eq!(arena.get::<Weapon>(0).loaded, 8, "rechargement en cours");
     arena.run(1.5);
     assert_eq!(arena.get::<Weapon>(0).loaded, 12);
-    assert_eq!(arena.reserve(0), 24);
+    assert_eq!(arena.reserve(0), 32);
+}
+
+#[test]
+fn an_empty_magazine_reloads_on_the_trigger_and_clicks_only_without_ammunition() {
+    let mut arena = Arena::new(1);
+    let clicks = |arena: &Arena| arena.app.world().resource::<Messages<DryFired>>().len();
+    arena.intend(0, |intent| intent.aiming = true);
+    arena.run(0.5);
+    for _ in 0..12 {
+        arena.fire(0);
+    }
+    assert_eq!(arena.get::<Weapon>(0).loaded, 0);
+    assert!(!arena.get::<Weapon>(0).is_reloading(), "pas sans appuyer");
+
+    arena.intend(0, |intent| intent.fire = true);
+    arena.run(0.02);
+    assert!(arena.get::<Weapon>(0).is_reloading());
+    assert_eq!(clicks(&arena), 0);
+    arena.run(1.7);
+    assert_eq!((arena.get::<Weapon>(0).loaded, arena.reserve(0)), (12, 24));
+
+    let mut entity = arena.app.world_mut().entity_mut(arena.players[0]);
+    entity.get_mut::<Weapon>().unwrap().loaded = 0;
+    let mut bag = entity.get_mut::<Inventory>().unwrap();
+    assert_eq!(bag.take(ItemKind::PistolAmmo, 24), 24);
+    arena.intend(0, |intent| intent.fire = true);
+    arena.run(0.02);
+    assert!(!arena.get::<Weapon>(0).is_reloading());
+    assert_eq!(clicks(&arena), 1, "plus aucune balle : le clic");
 }
 
 #[test]

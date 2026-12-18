@@ -151,23 +151,29 @@ struct PlayerLamp(PlayerId);
 fn aim_lamps(
     tuning: Res<PlayerTuning>,
     players: Query<(&PlayerId, &Transform, &Facing, &Lamp, &Vitals)>,
-    cameras: Query<&ShoulderCamera>,
-    mut lamps: Query<(&PlayerLamp, &mut Transform, &mut Visibility), Without<PlayerId>>,
+    cameras: Query<(&ShoulderCamera, &Transform), Without<PlayerLamp>>,
+    mut lamps: Query<
+        (&PlayerLamp, &mut Transform, &mut Visibility),
+        (Without<PlayerId>, Without<ShoulderCamera>),
+    >,
 ) {
     for (lamp, mut light, mut visibility) in &mut lamps {
         let Some((id, body, facing, on, vitals)) = players.iter().find(|p| *p.0 == lamp.0) else {
             continue;
         };
-        let sight = cameras
-            .iter()
-            .find(|camera| camera.target == *id)
-            .map_or(facing.rotation() * Vec3::NEG_Z, |camera| {
-                *camera.direction()
-            });
+        let camera = cameras.iter().find(|(camera, _)| camera.target == *id);
+        let sight = camera.map_or(facing.rotation() * Vec3::NEG_Z, |(camera, _)| {
+            *camera.direction()
+        });
         let turn = Quat::from_rotation_y(Facing::yaw_of(sight));
         // Accrochée à l'épaule gauche, devant le corps pour ne pas être masquée par lui.
         let at = tuning.body.feet(body.translation) + turn * Vec3::new(-0.2, 1.36, -0.34);
-        *light = Transform::from_translation(at).looking_to(sight, Vec3::Y);
+        // En visant, le faisceau converge sur le viseur : sinon il éclaire à côté de la cible.
+        let beam = camera.map_or(sight, |(camera, view)| {
+            let onto = (camera.focus_point(view) - at).normalize_or(sight);
+            sight.lerp(onto, camera.aim_blend)
+        });
+        *light = Transform::from_translation(at).looking_to(beam, Vec3::Y);
         visibility.set_if_neq(if on.0 && !vitals.is_dead() {
             Visibility::Visible
         } else {
@@ -254,14 +260,12 @@ fn build_scenery(
     );
     for shape in level.wall_shapes() {
         block(shape.center, shape.size, 0.0, &wall);
-        // Plinthe et bande de protection : des lignes qui donnent l'échelle du couloir.
+        // Plinthe. Une bande à hauteur de main traversait le bas de l'image en visant l'horizon.
         let low = shape.center.y - shape.size.y / 2.0;
-        for (height, thick) in [(0.07, 0.14), (1.02, 0.1)] {
-            let grown = Vec3::new(shape.size.x + 0.03, thick, shape.size.z + 0.03);
-            if low < 0.01 && shape.size.y > height + 0.1 {
-                let at = Vec3::new(shape.center.x, height, shape.center.z);
-                block(at, grown, 0.0, &trim);
-            }
+        if low < 0.01 && shape.size.y > 0.17 {
+            let grown = Vec3::new(shape.size.x + 0.03, 0.14, shape.size.z + 0.03);
+            let at = Vec3::new(shape.center.x, 0.07, shape.center.z);
+            block(at, grown, 0.0, &trim);
         }
     }
     let (middle, extent) = (level.bounds.center(), level.bounds.1 - level.bounds.0);
@@ -663,7 +667,7 @@ fn dress_pickups(
                 (v(-0.32, 0.03, 0.01), v(0.28, 0.1, 0.05), 1.0),
                 (v(0.12, 0.02, 0.0), v(0.2, 0.05, 0.065), 1.0),
             ],
-            ItemKind::Pistol | ItemKind::Knife => &[(v(0.0, 0.02, 0.0), v(0.22, 0.035, 0.05), 1.4)],
+            ItemKind::Pistol => &[(v(0.0, 0.02, 0.0), v(0.22, 0.035, 0.05), 1.4)],
         };
         let beacon = Mesh3d(kit.meshes.add(Cone::new(0.07, 0.15).mesh().resolution(4)));
         commands

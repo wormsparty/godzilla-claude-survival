@@ -134,7 +134,7 @@ pub struct RiseSpec {
     pub chance: f32,
     pub seconds: f32,
     pub health: f32,
-    /// Santé tant qu'il est à terre : de quoi l'achever au couteau.
+    /// Santé tant qu'il est à terre : de quoi l'achever d'une balle.
     pub downed_health: f32,
 }
 

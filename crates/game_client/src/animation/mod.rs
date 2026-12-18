@@ -15,13 +15,16 @@ use bevy::{
 use bevy_asset_loader::prelude::*;
 use game_core::{
     AppState,
-    combat::{Aim, Health, Melee, ShotFired, Weapon, WeaponCatalog, WeaponKind},
+    combat::{Aim, Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
     data::RonAssetPlugin,
     player::{Condition, Dodge, Facing, Momentum, PlayerId, PlayerIntent, PlayerTuning, Vitals},
 };
 use serde::Deserialize;
 
-use crate::render::InkKit;
+use crate::{
+    camera::{CameraSystems, ShoulderCamera},
+    render::InkKit,
+};
 
 pub struct ClientAnimationPlugin;
 
@@ -33,6 +36,7 @@ impl Plugin for ClientAnimationPlugin {
                 Update,
                 (attach_models, animate, show_held)
                     .chain()
+                    .after(CameraSystems)
                     .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
@@ -102,13 +106,14 @@ pub struct CharacterModel {
     pub player: Entity,
     /// Faux tant que les matériaux encrés ne sont pas posés.
     pub dressed: bool,
+    /// En visant : écart restant entre le corps et le regard, en radians.
+    lag: Option<f32>,
 }
 
 /// Objet tenu dans la main droite. Un seul est visible à la fois.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeaponMount {
     Gun(WeaponKind),
-    Knife,
 }
 
 impl WeaponMount {
@@ -127,8 +132,6 @@ struct Rig {
     nodes: Nodes,
     pelvis: Entity,
     waist: Entity,
-    /// Bras du couteau.
-    arm: Entity,
     durations: HashMap<&'static str, f32>,
     phase: f32,
     moving: f32,
@@ -138,8 +141,6 @@ struct Rig {
     recoil: f32,
     dying: f32,
     stoop: f32,
-    /// Avancement du coup de couteau, de 0 à 1.
-    slash: Option<f32>,
     /// Torsion des jambes par rapport au buste, en radians.
     twist: f32,
 }
@@ -185,6 +186,7 @@ fn attach_models(
                 CharacterModel {
                     player,
                     dressed: false,
+                    lag: None,
                 },
                 // Les matériaux d'origine donneraient des couleurs absurdes : voir InkMaterial.
                 Visibility::Hidden,
@@ -233,12 +235,9 @@ fn assemble(
             .iter_descendants(ready.entity)
             .find(|entity| names.get(*entity).is_ok_and(|n| n.as_str() == name))
     };
-    let (Some(pelvis), Some(waist), Some(weapon), Some(arm)) = (
-        named("pelvis"),
-        named("spine_01"),
-        named("weapon"),
-        named("upperarm_r"),
-    ) else {
+    let (Some(pelvis), Some(waist), Some(weapon)) =
+        (named("pelvis"), named("spine_01"), named("weapon"))
+    else {
         error!("squelette d'Inès incomplet");
         return;
     };
@@ -290,7 +289,6 @@ fn assemble(
                 nodes,
                 pelvis,
                 waist,
-                arm,
                 durations,
                 phase: 0.0,
                 moving: 0.0,
@@ -300,7 +298,6 @@ fn assemble(
                 recoil: 0.0,
                 dying: 0.0,
                 stoop: 0.0,
-                slash: None,
                 twist: 0.0,
             },
         ));
@@ -324,64 +321,46 @@ fn assemble(
     }
     // Formes provisoires, dans le même repère que le pistolet : canon vers -Z, Y en haut.
     let v = Vec3::new;
-    for (mount, parts) in [
-        (
+    commands
+        .spawn((
             WeaponMount::Gun(WeaponKind::Shotgun),
-            vec![
+            Visibility::Hidden,
+            Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+            ChildOf(weapon),
+        ))
+        .with_children(|held| {
+            for (at, size, brightness) in [
                 (v(0.0, 0.052, -0.27), v(0.03, 0.03, 0.58), 0.4),
                 (v(0.0, 0.018, -0.2), v(0.024, 0.024, 0.4), 0.25),
                 (v(0.0, 0.016, -0.22), v(0.046, 0.042, 0.17), 0.9),
                 (v(0.0, 0.036, 0.0), v(0.038, 0.065, 0.2), 0.3),
                 (v(0.0, -0.022, 0.025), v(0.03, 0.1, 0.05), 0.9),
                 (v(0.0, 0.0, 0.2), v(0.035, 0.085, 0.24), 0.9),
-            ],
-        ),
-        (
-            WeaponMount::Knife,
-            vec![
-                (v(0.0, 0.0, 0.0), v(0.025, 0.11, 0.032), 0.3),
-                (v(0.0, 0.065, 0.0), v(0.03, 0.012, 0.06), 0.5),
-                (v(0.0, 0.16, 0.0), v(0.007, 0.18, 0.032), 2.4),
-            ],
-        ),
-    ] {
-        commands
-            .spawn((
-                mount,
-                Visibility::Hidden,
-                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-                ChildOf(weapon),
-            ))
-            .with_children(|held| {
-                for (at, size, brightness) in parts {
-                    held.spawn((
-                        kit.cube(size),
-                        kit.ink(brightness, 0.0),
-                        Transform::from_translation(at),
-                    ));
-                }
-            });
-    }
+            ] {
+                held.spawn((
+                    kit.cube(size),
+                    kit.ink(brightness, 0.0),
+                    Transform::from_translation(at),
+                ));
+            }
+        });
 }
 
 fn show_held(
-    players: Query<(&Weapon, &Melee)>,
+    players: Query<&Weapon>,
     models: Query<&CharacterModel>,
     parents: Query<&ChildOf>,
     mut mounts: Query<(Entity, &WeaponMount, &mut Visibility)>,
 ) {
     for (entity, mount, mut visibility) in &mut mounts {
-        let Some((weapon, melee)) = parents
+        let Some(weapon) = parents
             .iter_ancestors(entity)
             .find_map(|parent| models.get(parent).ok())
             .and_then(|model| players.get(model.player).ok())
         else {
             continue;
         };
-        let held = match melee.0 {
-            Some(_) => WeaponMount::Knife,
-            None => WeaponMount::Gun(weapon.kind),
-        };
+        let held = WeaponMount::Gun(weapon.kind);
         visibility.set_if_neq(if *mount == held {
             Visibility::Inherited
         } else {
@@ -452,9 +431,12 @@ fn animate(
         &Transform,
         &Vitals,
         &Health,
-        &Melee,
     )>,
-    mut models: Query<(&CharacterModel, &mut Transform), Without<PlayerId>>,
+    cameras: Query<(&ShoulderCamera, &Transform), Without<PlayerId>>,
+    mut models: Query<
+        (&mut CharacterModel, &mut Transform),
+        (Without<PlayerId>, Without<ShoulderCamera>),
+    >,
     mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
     mut shots: MessageReader<ShotFired>,
     mut footsteps: MessageWriter<Footstep>,
@@ -463,18 +445,41 @@ fn animate(
         return;
     };
     let dt = time.delta_secs();
-    for (model, mut transform) in &mut models {
-        if let Ok((_, _, facing, ..)) = players.get(model.player) {
-            // Le modèle regarde vers +Z. La simulation tourne par pas fixes : on lisse l'affichage.
-            let goal = facing.rotation() * Quat::from_rotation_y(PI);
+    // La visée du joueur local suit la caméra à chaque image. La simulation, elle, avance à 60 Hz :
+    // sur un écran plus rapide, l'arme tremblerait devant le viseur.
+    let sight = |id: &PlayerId, body: &Transform| {
+        let (camera, view) = cameras.iter().find(|(camera, _)| camera.target == *id)?;
+        let path = camera.focus_point(view) - tuning.body.eye(body.translation);
+        path.try_normalize()
+    };
+    for (mut model, mut transform) in &mut models {
+        let Ok((id, intent, facing, _, _, dodge, _, at, vitals, _)) = players.get(model.player)
+        else {
+            continue;
+        };
+        // Le modèle regarde vers +Z.
+        let flip = Quat::from_rotation_y(PI);
+        let aiming = intent.aiming && !dodge.is_active() && vitals.hands_free();
+        if let Some(direction) = sight(id, at).filter(|_| aiming) {
+            let goal = Facing(Facing::yaw_of(direction)).rotation();
+            let mut lag = model.lag.unwrap_or_else(|| {
+                Facing::yaw_of(goal.inverse() * transform.rotation * flip * Vec3::NEG_Z)
+            });
+            lag.smooth_nudge(&0.0, 22.0, dt);
+            model.lag = Some(lag);
+            transform.rotation = Quat::from_rotation_y(lag) * goal * flip;
+        } else {
+            model.lag = None;
+            // La simulation tourne par pas fixes : on lisse l'affichage.
+            let goal = facing.rotation() * flip;
             transform.rotation.smooth_nudge(&goal, 30.0, dt);
-            transform.translation.y = -tuning.body.center_height();
         }
+        transform.translation.y = -tuning.body.center_height();
     }
     let fired: Vec<PlayerId> = shots.read().map(|shot| shot.player).collect();
 
     for (mut rig, mut animator) in &mut rigs {
-        let Ok((id, intent, facing, momentum, aim, dodge, weapon, at, vitals, health, melee)) =
+        let Ok((id, intent, facing, momentum, aim, dodge, weapon, at, vitals, health)) =
             players.get(rig.player)
         else {
             continue;
@@ -498,7 +503,6 @@ fn animate(
         // Se tenir droite pour viser.
         let stoop = stoop * (1.0 - 0.7 * rig.armed) * f32::from(!vitals.is_dead());
         ease(&mut rig.stoop, stoop);
-        rig.slash = melee.0.map(|elapsed| elapsed / catalog.knife.seconds);
         rig.dodging
             .smooth_nudge(&f32::from(dodge.is_active()), look.blend_rate * 2.0, dt);
         rig.recoil.smooth_nudge(&0.0, look.recoil.recovery, dt);
@@ -566,7 +570,8 @@ fn animate(
         let walk = (1.0 - jog) * (1.0 - sprint);
         let jog = jog * (1.0 - sprint);
         let standing = 1.0 - rig.moving;
-        let pitch = intent.aim_direction.normalize_or(Vec3::NEG_Z).y.asin() / FRAC_PI_2;
+        let gaze = sight(id, at).unwrap_or(intent.aim_direction.normalize_or(Vec3::NEG_Z));
+        let pitch = gaze.y.clamp(-1.0, 1.0).asin() / FRAC_PI_2;
         let whole = (1.0 - rig.dodging) * (1.0 - rig.dying);
         let hold = rig.armed * (1.0 - rig.reloading);
         let free = (1.0 - rig.armed) * (1.0 - rig.reloading);
@@ -624,23 +629,10 @@ fn twist_waist(
     };
     for rig in &rigs {
         let kick = (rig.stoop - rig.recoil * rig.armed * look.recoil.angle).to_radians();
-        // Le coup de couteau balaie de droite à gauche, bras tendu, le buste accompagnant.
-        let (sweep, arm) = rig.slash.map_or((0.0, None), |progress| {
-            let weight = (progress / 0.18).min(1.0) * ((1.0 - progress) / 0.3).min(1.0);
-            let swing = ((progress - 0.15) / 0.35).clamp(0.0, 1.0);
-            let angle = (-75f32).lerp(60.0, swing * swing * (3.0 - 2.0 * swing));
-            let raised = Quat::from_rotation_y(angle.to_radians())
-                * Quat::from_rotation_x(-82f32.to_radians());
-            (
-                angle.to_radians() * 0.35 * weight,
-                Some(Quat::IDENTITY.slerp(raised, weight)),
-            )
-        });
         let bend = |yaw: f32, pitch: f32| Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
         for (bone, turn) in [
             (rig.pelvis, bend(rig.twist, 0.0)),
-            (rig.waist, bend(sweep - rig.twist, kick)),
-            (rig.arm, arm.unwrap_or_default()),
+            (rig.waist, bend(-rig.twist, kick)),
         ] {
             // Axes du modèle exprimés dans le repère du parent de l'os.
             let mut to_model = Quat::IDENTITY;

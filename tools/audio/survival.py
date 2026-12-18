@@ -176,9 +176,10 @@ def sounds(folder):
         "pickup": (lambda r: place(0.28, (0.0, noise(r, 0.16, 700, 3600) * swell(0.16, 0.03, 0.1) * 0.5), (0.1, latch(r) * 0.6)), 0.4),
         "container": (lambda r: place(0.7, (0.0, latch(r)), (0.08, noise(r, 0.5, 250, 1500) * swell(0.5, 0.15, 0.25) * 0.5)), 0.5),
         "heal": (lambda r: place(0.9, (0.0, noise(r, 0.35, 1400, 6500) * swell(0.35, 0.02, 0.1) * 0.7), (0.42, noise(r, 0.4, 500, 2600) * swell(0.4, 0.15, 0.2) * 0.6)), 0.4),
-        "knife_swing": (lambda r: noise(r, 0.28, 900, 4200) * np.exp(-((clock(0.28) - 0.1) ** 2) / 0.0022), 0.4),
-        "knife_hit": (lambda r: place(0.3, (0.0, thud(r, 0.25, 110, 30, 1.2)), (0.0, noise(r, 0.12, 1800, 7000) * np.exp(-clock(0.12) * 45) * 0.6)), 0.65),
-        "knife_break": (lambda r: ring(0.6, [2150, 3470, 5210], 9) + place(0.6, (0.0, latch(r))), 0.5),
+        # Sons retirés. Leur place reste prise, car le rang fixe la graine des suivants.
+        "retired_1": None,
+        "retired_2": None,
+        "retired_3": None,
         "ines_hurt": (ines_hurt, 0.7),
         "shotgun_1": (shotgun(folder / "pistol_indoor_1.ogg"), 0.95),
         "shotgun_2": (shotgun(folder / "pistol_indoor_3.ogg"), 0.95),
@@ -194,7 +195,10 @@ def sounds(folder):
 
 def main():
     output = Path(sys.argv[1])
-    for index, (name, (make, peak)) in enumerate(sounds(output).items()):
+    for index, (name, recipe) in enumerate(sounds(output).items()):
+        if recipe is None:
+            continue
+        make, peak = recipe
         wave = make(np.random.default_rng(700 + index))
         wave = wave / np.abs(wave).max() * peak
         if name != "ambience":

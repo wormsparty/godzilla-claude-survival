@@ -7,8 +7,7 @@ use game_core::{
     AppState, NetId,
     avian3d::prelude::*,
     combat::{
-        DamageDealt, Died, DryFired, Impact, KnifeBroke, PlayerHurt, ReloadStarted, ShotFired,
-        Slashed, WeaponKind,
+        DamageDealt, Died, DryFired, Impact, PlayerHurt, ReloadStarted, ShotFired, WeaponKind,
     },
     enemies::{
         Brain, DoorStruck, Enemy, EnemyAlerted, EnemyAttacked, EnemyKind, EnemyRose, EnemyState,
@@ -154,12 +153,6 @@ pub struct SoundAssets {
     container: Handle<AudioSource>,
     #[asset(path = "audio/heal.ogg")]
     heal: Handle<AudioSource>,
-    #[asset(path = "audio/knife_swing.ogg")]
-    knife_swing: Handle<AudioSource>,
-    #[asset(path = "audio/knife_hit.ogg")]
-    knife_hit: Handle<AudioSource>,
-    #[asset(path = "audio/knife_break.ogg")]
-    knife_break: Handle<AudioSource>,
     #[asset(path = "audio/ines_hurt.ogg")]
     ines_hurt: Handle<AudioSource>,
     #[asset(path = "audio/lamp.ogg")]
@@ -447,8 +440,6 @@ fn body_sounds(
     lamps: Query<(Ref<Lamp>, &GlobalTransform), With<LocalPlayer>>,
     mut speaker: Speaker,
     mut hits: MessageReader<PlayerHurt>,
-    mut slashes: MessageReader<Slashed>,
-    mut breaks: MessageReader<KnifeBroke>,
     mut uses: MessageReader<ItemUsed>,
 ) {
     let place = |player: PlayerId| {
@@ -459,15 +450,6 @@ fn body_sounds(
     };
     for hit in hits.read() {
         speaker.play(&sounds.ines_hurt, place(hit.player), -2.0);
-    }
-    for slash in slashes.read() {
-        speaker.play(&sounds.knife_swing, place(slash.player), -5.0);
-        if let Some(at) = slash.hit {
-            speaker.play(&sounds.knife_hit, at, -3.0);
-        }
-    }
-    for event in breaks.read() {
-        speaker.play(&sounds.knife_break, place(event.player), -3.0);
     }
     for event in uses.read() {
         speaker.play(&sounds.heal, place(event.player), -5.0);

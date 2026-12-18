@@ -35,7 +35,6 @@ impl Plugin for InventoryPlugin {
 pub enum ItemKind {
     Pistol,
     Shotgun,
-    Knife,
     PistolAmmo,
     Shells,
     Bandage,
@@ -99,7 +98,7 @@ pub struct Stack {
     pub item: ItemKind,
     #[serde(default = "one")]
     pub count: u32,
-    /// Balles chargées, ou coups restants du couteau.
+    /// Balles chargées.
     #[serde(default)]
     pub charge: u32,
 }

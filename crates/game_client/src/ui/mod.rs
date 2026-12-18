@@ -94,7 +94,6 @@ pub fn item_key(item: ItemKind) -> &'static str {
     match item {
         ItemKind::Pistol => "item.pistol",
         ItemKind::Shotgun => "item.shotgun",
-        ItemKind::Knife => "item.knife",
         ItemKind::PistolAmmo => "item.pistol_ammo",
         ItemKind::Shells => "item.shells",
         ItemKind::Bandage => "item.bandage",

@@ -164,7 +164,6 @@ fn range_kit(items: Option<&ItemCatalog>) -> Inventory {
     let kit = [
         (ItemKind::Pistol, 1, 12),
         (ItemKind::Shotgun, 1, 4),
-        (ItemKind::Knife, 1, 99),
         (ItemKind::PistolAmmo, 24, 0),
         (ItemKind::PistolAmmo, 24, 0),
         (ItemKind::Shells, 8, 0),

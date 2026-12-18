@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use game_core::{
     AppState,
-    combat::{Aim, DamageDealt, Health, KnifeBroke, PlayerHurt, Weapon, WeaponCatalog},
+    combat::{Aim, DamageDealt, Health, PlayerHurt, Weapon, WeaponCatalog},
     interaction::{Chest, Container, Focus, Interacted, Outcome, Pickup},
     inventory::{Inventory, ItemUsed},
     level::Door,
@@ -345,7 +345,6 @@ fn say(
     mut interactions: MessageReader<Interacted>,
     mut saves: MessageReader<SaveDone>,
     mut uses: MessageReader<ItemUsed>,
-    mut knives: MessageReader<KnifeBroke>,
     mut lines: Query<(&mut Saying, &mut Text, &mut Visibility)>,
 ) {
     let local = |id: &PlayerId| players.iter().any(|player| player == id);
@@ -373,9 +372,6 @@ fn say(
     }
     for used in uses.read().filter(|used| local(&used.player)) {
         line = Some(texts.with("say.used", &texts.get(item_key(used.item))));
-    }
-    if knives.read().any(|event| local(&event.player)) {
-        line = Some(texts.get("say.knife_broke"));
     }
     for (mut saying, mut text, mut visibility) in &mut lines {
         saying.0 = (saying.0 - time.delta_secs()).max(0.0);

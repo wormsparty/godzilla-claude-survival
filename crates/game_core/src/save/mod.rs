@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// À augmenter quand une ancienne sauvegarde ne doit plus être reprise.
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
 
 pub struct SavePlugin;
 

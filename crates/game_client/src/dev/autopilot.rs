@@ -14,6 +14,9 @@ const TAP_INTERVAL: u32 = 30;
 /// Les déplacements commencent peu avant la première capture, pour ne pas finir dans un mur.
 const LEAD: u32 = 30;
 
+/// Radians par image : un aller-retour du regard en quatre secondes environ à 60 images/s.
+const NOD_RATE: f32 = 0.026;
+
 pub struct AutopilotPlugin;
 
 impl Plugin for AutopilotPlugin {
@@ -57,6 +60,8 @@ enum Held {
     Direction(Vec2),
     /// Stick de caméra tenu à fond vers la droite.
     Turn,
+    /// Regard qui monte et descend autour de l'horizon.
+    Nod,
     Hold(Action),
     Tap(Action),
     /// Une seule pression, peu avant la première capture.
@@ -70,6 +75,7 @@ fn parse(name: &str) -> Option<Held> {
         "left" => Held::Direction(Vec2::NEG_X),
         "right" => Held::Direction(Vec2::X),
         "turn" => Held::Turn,
+        "nod" => Held::Nod,
         "aim" => Held::Hold(Action::Aim),
         "sprint" => Held::Hold(Action::Sprint),
         "fire" => Held::Tap(Action::Fire),
@@ -108,18 +114,23 @@ fn hold_actions(
     }
     for mut actions in &mut players {
         let mut movement = Vec2::ZERO;
+        let mut look = Vec2::ZERO;
         for held in options.act.iter().filter_map(|name| parse(name)) {
             match held {
                 Held::Hold(action) => actions.press(&action),
                 _ if frames.0 + LEAD < WARMUP_FRAMES => {}
                 Held::Direction(direction) => movement += direction,
-                Held::Turn => actions.set_axis_pair(&Action::LookStick, Vec2::X),
+                Held::Turn => look.x = 1.0,
+                Held::Nod => look.y = (frames.0 as f32 * NOD_RATE).cos(),
                 Held::Tap(action) if frames.0.is_multiple_of(TAP_INTERVAL) => {
                     actions.press(&action);
                 }
                 Held::Once(action) if frames.0 + LEAD == WARMUP_FRAMES => actions.press(&action),
                 Held::Tap(_) | Held::Once(_) => {}
             }
+        }
+        if look != Vec2::ZERO {
+            actions.set_axis_pair(&Action::LookStick, look);
         }
         if movement != Vec2::ZERO {
             actions.set_axis_pair(&Action::Move, movement);

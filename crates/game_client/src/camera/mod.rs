@@ -104,6 +104,10 @@ pub struct ShoulderCamera {
     side: f32,
     /// Part du recul disponible avant de toucher un mur.
     reach: f32,
+    /// Part de course dans le champ de vision, lissée.
+    running: f32,
+    /// Distance de ce que montre le centre de l'écran, lissée, en mètres.
+    focus: f32,
     /// Recul de l'arme : objectif puis valeur affichée (lacet, tangage).
     recoil_goal: Vec2,
     recoil: Vec2,
@@ -122,6 +126,8 @@ impl ShoulderCamera {
             anchor: None,
             side: 0.0,
             reach: 1.0,
+            running: 0.0,
+            focus: FOCUS.1,
             recoil_goal: Vec2::ZERO,
             recoil: Vec2::ZERO,
             shots: 0,
@@ -144,6 +150,12 @@ impl ShoulderCamera {
 
     pub fn direction(&self) -> Dir3 {
         Dir3::new(self.rotation() * Vec3::NEG_Z).unwrap_or(Dir3::NEG_Z)
+    }
+
+    /// Point montré par le viseur. Sa distance varie en douceur : le corps et la lampe, orientés
+    /// vers lui, ne sautent pas quand le viseur passe d'un meuble proche au mur du fond.
+    pub fn focus_point(&self, view: &Transform) -> Vec3 {
+        view.translation + self.direction() * self.focus
     }
 }
 
@@ -204,6 +216,10 @@ fn follow(
         let blend = camera.aim_blend;
         let offset = tuning.explore.offset.lerp(tuning.aim.offset, blend);
 
+        // En visant, la position ne dépend plus que du regard : avec un lissage dans le temps, la
+        // vue continuerait de glisser après l'arrêt de la souris, et le viseur avec elle.
+        let firm = |rate: f32| rate / (1.0 - blend).max(0.01);
+
         // D'abord le décalage sur l'épaule, puis le recul : chacun s'arrête au premier mur.
         let rotation = camera.rotation();
         // L'ancre lissée peut couper un coin de mur : on part toujours du corps, qui est libre.
@@ -245,7 +261,7 @@ fn follow(
         };
         let widest = probes.last().map_or(0.0, |straight| straight.widest);
         let goal = best_side(widest, |side| reach_at(side) * offset.z);
-        camera.side.smooth_nudge(&goal, tuning.side_rate, dt);
+        camera.side.smooth_nudge(&goal, firm(tuning.side_rate), dt);
         camera.side = camera.side.min(widest);
         let shoulder = neck + right * camera.side;
         let (_, free) = slide(&space, shoulder, back, radius);
@@ -255,18 +271,36 @@ fn follow(
         } else {
             tuning.recover_rate
         };
-        camera.reach.smooth_nudge(&goal, rate, dt);
+        camera.reach.smooth_nudge(&goal, firm(rate), dt);
         camera.reach = camera.reach.min(free);
         view.translation = shoulder + back * camera.reach;
         view.rotation = rotation;
 
+        // On ignore ce qui se trouve entre la caméra et Inès.
+        let skip = offset.z * camera.reach;
+        let sight = camera.direction();
+        let hit = space.cast_ray(
+            view.translation + sight * skip,
+            sight,
+            FOCUS.1,
+            true,
+            &SpatialQueryFilter::from_mask([GameLayer::World, GameLayer::Hostile]),
+        );
+        let seen = hit.map_or(FOCUS.1, |hit| hit.distance) + skip;
+        camera
+            .focus
+            .smooth_nudge(&seen.clamp(FOCUS.0, FOCUS.1), FOCUS_RATE, dt);
+
         if let Projection::Perspective(lens) = &mut *projection {
             let running = (momentum.0.length() - body.movement.walk_speed)
                 / (body.movement.sprint_speed - body.movement.walk_speed);
-            let fov = tuning.explore.fov.lerp(tuning.aim.fov, blend)
-                + tuning.sprint_fov * running.clamp(0.0, 1.0);
-            lens.fov
-                .smooth_nudge(&fov.to_radians(), tuning.aim_rate, dt);
+            camera
+                .running
+                .smooth_nudge(&running.clamp(0.0, 1.0), tuning.aim_rate, dt);
+            // `blend` est déjà lissé : un second lissage retarderait la fin du zoom.
+            let fov =
+                tuning.explore.fov.lerp(tuning.aim.fov, blend) + tuning.sprint_fov * camera.running;
+            lens.fov = fov.to_radians();
         }
     }
 }
@@ -300,6 +334,10 @@ fn shake(
             .smooth_nudge(&0.0, rules.decay, time.delta_secs());
     }
 }
+
+/// Bornes de la distance visée, en mètres, et vitesse à laquelle elle s'ajuste.
+const FOCUS: (f32, f32) = (1.8, 30.0);
+const FOCUS_RATE: f32 = 12.0;
 
 /// Angles sondés de chaque côté, en degrés, pour anticiper un mur.
 const AHEAD: [f32; 5] = [2.0, 5.0, 10.0, 17.0, 26.0];
@@ -494,6 +532,51 @@ mod tests {
             let in_pillar = at.x.abs().max(at.z.abs()) < 0.25 + margin;
             assert!(!outside && !in_pillar, "image {step} : caméra en {at}");
         }
+    }
+
+    /// Souris immobile, viseur immobile : sinon on ne peut pas ajuster un tir près d'un mur.
+    #[test]
+    fn the_aimed_view_stops_with_the_mouse() {
+        let mut app = room();
+        let body = app.world().resource::<PlayerTuning>().body.clone();
+        let player = app
+            .world_mut()
+            .spawn((PlayerId(0), Transform::default()))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((ShoulderCamera::new(PlayerId(0), 0.0), Projection::default()))
+            .id();
+        let mut worst = 0.0f32;
+        for (x, z) in [(1.2, 1.2), (-1.5, 0.3), (0.8, -1.4)] {
+            let mut entity = app.world_mut().entity_mut(player);
+            entity.get_mut::<Transform>().unwrap().translation =
+                Vec3::new(x, body.center_height(), z);
+            entity.get_mut::<Aim>().unwrap().raised = 1.0;
+            for _ in 0..60 {
+                app.update();
+            }
+            for turn in 0..24 {
+                let mut views = [Vec3::ZERO; 2];
+                for step in 0..40 {
+                    let mut entity = app.world_mut().entity_mut(camera);
+                    let mut shoulder = entity.get_mut::<ShoulderCamera>().unwrap();
+                    // Un geste vif d'un dixième de seconde, puis plus rien.
+                    if step < 6 {
+                        shoulder.yaw = (turn as f32 * 6.0 + step as f32 + 1.0) * 0.0436;
+                    }
+                    app.update();
+                    let at = app.world().get::<Transform>(camera).unwrap().translation;
+                    if step == 6 {
+                        views[0] = at;
+                    }
+                    views[1] = at;
+                }
+                worst = worst.max(views[0].distance(views[1]));
+            }
+        }
+        println!("glissement après l'arrêt : {worst:.4} m");
+        assert!(worst < 0.01, "la vue glisse encore de {worst} m");
     }
 
     /// Tourner lentement la tête dans un couloir étroit ne doit provoquer ni à-coup ni va-et-vient.

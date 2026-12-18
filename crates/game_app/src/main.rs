@@ -2,7 +2,15 @@
 
 use std::{path::PathBuf, process::ExitCode, str::FromStr};
 
-use bevy::{app::TaskPoolOptions, prelude::*, window::PresentMode};
+use bevy::{
+    app::TaskPoolOptions,
+    prelude::*,
+    render::{
+        RenderPlugin,
+        settings::{WgpuFeatures, WgpuSettings},
+    },
+    window::PresentMode,
+};
 use game_client::{GameClientPlugin, dev::LaunchOptions};
 use game_core::{GameCorePlugin, monster::MonsterPhase};
 
@@ -19,7 +27,7 @@ Options :
   --camera-offset <x,y,z>    décale la caméra de la scène
   --frames <n,écart>         plusieurs captures, espacées de ce nombre d'images
   --act <a,b,...>            tient des actions : forward back left right aim fire reload sprint dodge
-                             interact heal lamp swap inventory pause turn ; confirm valide les menus
+                             interact heal lamp swap inventory pause turn nod ; confirm valide les menus
   --look <droite,haut>       oriente la caméra d'épaule, en degrés
   --spawn <x,z>              place le joueur
   --size <largeur,hauteur>   taille de la fenêtre, par exemple 3440,1440";
@@ -50,6 +58,17 @@ fn main() -> ExitCode {
                         max_total_threads: arguments.threads,
                         ..default()
                     },
+                })
+                .set(RenderPlugin {
+                    // Sans cette capacité, Bevy trie les objets visibles sur le processeur. Pour
+                    // quelques centaines d'objets et une douzaine de vues d'ombre, c'est deux fois
+                    // plus rapide que de préparer chaque vue sur le GPU.
+                    render_creation: WgpuSettings {
+                        disabled_features: Some(WgpuFeatures::INDIRECT_FIRST_INSTANCE),
+                        ..default()
+                    }
+                    .into(),
+                    ..default()
                 })
                 .set(WindowPlugin {
                     primary_window: Some(Window {

@@ -5,14 +5,12 @@
     satchel_slots: 2,
     starting_kit: [
         (item: Pistol, charge: 8),
-        (item: Knife, charge: 14),
     ],
     // Deux du premier font un du second.
     recipe: (Bandage, MedKit),
     items: {
         Pistol: (stack: 1),
         Shotgun: (stack: 1),
-        Knife: (stack: 1),
         PistolAmmo: (stack: 24),
         Shells: (stack: 8),
         Bandage: (stack: 1, heal: 35.0),

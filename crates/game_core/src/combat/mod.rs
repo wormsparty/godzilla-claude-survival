@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     NetId,
     data::RonAssetPlugin,
-    enemies::{Brain, Enemy, EnemyState, Noise},
+    enemies::{Enemy, Noise},
     inventory::{Inventory, ItemKind},
     level::GameLayer,
     monster::GiantPart,
@@ -29,11 +29,9 @@ impl Plugin for CombatPlugin {
             .add_message::<DamageDealt>()
             .add_message::<Died>()
             .add_message::<PlayerHurt>()
-            .add_message::<Slashed>()
-            .add_message::<KnifeBroke>()
             .add_systems(
                 FixedUpdate,
-                (swap, aim, reload, fire, slash, sync_charge)
+                (swap, aim, reload, fire, sync_charge)
                     .chain()
                     .run_if(resource_exists::<WeaponCatalog>)
                     .in_set(PlayerSystems::Act),
@@ -61,20 +59,6 @@ impl WeaponKind {
 #[derive(Asset, TypePath, Resource, Clone, Debug, Deserialize)]
 pub struct WeaponCatalog {
     pub weapons: HashMap<WeaponKind, WeaponSpec>,
-    pub knife: KnifeSpec,
-}
-
-/// Le couteau se porte arme basse, d'un simple tir sans viser. Il s'use à chaque coup au but.
-#[derive(Clone, Debug, Deserialize)]
-pub struct KnifeSpec {
-    pub damage: f32,
-    pub reach: f32,
-    /// Demi-angle devant Inès, en degrés.
-    pub arc: f32,
-    pub seconds: f32,
-    /// Instant du coup dans le geste.
-    pub strike_at: f32,
-    pub move_speed: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -137,10 +121,6 @@ impl Weapon {
         self.reloading = None;
     }
 }
-
-/// Coup de couteau en cours.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Melee(pub Option<f32>);
 
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Aim {
@@ -220,18 +200,6 @@ pub struct PlayerHurt {
 }
 
 #[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct Slashed {
-    pub player: PlayerId,
-    /// Point touché, s'il y en a un.
-    pub hit: Option<Vec3>,
-}
-
-#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
-pub struct KnifeBroke {
-    pub player: PlayerId,
-}
-
-#[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Died {
     pub target: NetId,
 }
@@ -265,22 +233,13 @@ fn aim(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
     catalog: Res<WeaponCatalog>,
-    mut players: Query<(
-        &PlayerIntent,
-        &Dodge,
-        &Momentum,
-        &Weapon,
-        &Melee,
-        &Vitals,
-        &mut Aim,
-    )>,
+    mut players: Query<(&PlayerIntent, &Dodge, &Momentum, &Weapon, &Vitals, &mut Aim)>,
 ) {
-    for (intent, dodge, momentum, weapon, melee, vitals, mut aim) in &mut players {
+    for (intent, dodge, momentum, weapon, vitals, mut aim) in &mut players {
         let Some(spec) = catalog.weapons.get(&weapon.kind) else {
             continue;
         };
-        let raising =
-            intent.aiming && !dodge.is_active() && melee.0.is_none() && vitals.hands_free();
+        let raising = intent.aiming && !dodge.is_active() && vitals.hands_free();
         let step = time.delta_secs() / tuning.raise_seconds;
         if !raising {
             aim.raised = (aim.raised - step).max(0.0);
@@ -312,6 +271,8 @@ fn reload(
         let Some(spec) = catalog.weapons.get(&weapon.kind) else {
             continue;
         };
+        // Presser la détente sur un chargeur vide recharge. Sans réserve, `fire` fait entendre le clic.
+        let empty_trigger = intent.fire && intent.aiming && weapon.loaded == 0;
         if let Some(elapsed) = weapon.reloading {
             let elapsed = elapsed + time.delta_secs();
             if elapsed < spec.reload_seconds {
@@ -321,7 +282,7 @@ fn reload(
                 weapon.loaded += inventory.take(spec.ammunition, missing);
                 weapon.reloading = None;
             }
-        } else if intent.reload
+        } else if (intent.reload || empty_trigger)
             && !dodge.is_active()
             && weapon.loaded < spec.magazine
             && vitals.hands_free()
@@ -421,97 +382,6 @@ fn fire(
             direction: *direction,
             traces,
         });
-    }
-}
-
-fn slash(
-    time: Res<Time>,
-    tuning: Res<PlayerTuning>,
-    catalog: Res<WeaponCatalog>,
-    space: SpatialQuery,
-    bodies: Query<(&NetId, &Position, &Health, Option<&Brain>), Without<PlayerId>>,
-    mut players: Query<(
-        &PlayerId,
-        &PlayerIntent,
-        &Position,
-        &Dodge,
-        &Vitals,
-        &Aim,
-        &Weapon,
-        &mut Melee,
-        &mut Inventory,
-    )>,
-    mut damage: MessageWriter<DamageDealt>,
-    mut slashed: MessageWriter<Slashed>,
-    mut broke: MessageWriter<KnifeBroke>,
-) {
-    let knife = &catalog.knife;
-    for (id, intent, position, dodge, vitals, aim, weapon, mut melee, mut inventory) in &mut players
-    {
-        let Some(elapsed) = melee.0 else {
-            let free = !dodge.is_active() && vitals.hands_free() && !weapon.is_reloading();
-            if intent.fire
-                && !intent.aiming
-                && aim.raised <= 0.0
-                && free
-                && inventory.find(ItemKind::Knife).is_some()
-            {
-                melee.0 = Some(0.0);
-            }
-            continue;
-        };
-        let after = elapsed + time.delta_secs();
-        melee.0 = (after < knife.seconds && !dodge.is_active()).then_some(after);
-        if !(elapsed < knife.strike_at && after >= knife.strike_at) || dodge.is_active() {
-            continue;
-        }
-        let eye = tuning.body.eye(position.0);
-        let feet = tuning.body.feet(position.0);
-        let sight = intent.aim_direction.xz().normalize_or(Vec2::NEG_Y);
-        let struck = bodies
-            .iter()
-            .filter(|(_, _, health, brain)| {
-                health.current > 0.0 && brain.is_none_or(|b| b.state != EnemyState::Dead)
-            })
-            .map(|(target, at, ..)| (target, at.0, (at.0 - feet).xz()))
-            .filter(|(_, at, offset)| {
-                let aligned = offset.normalize_or(sight).dot(sight) > knife.arc.to_radians().cos();
-                offset.length() < knife.reach && (aligned || offset.length() < 0.4) && at.y < 1.5
-            })
-            .filter(|(_, at, _)| {
-                let path = *at + Vec3::Y * 0.3 - eye;
-                Dir3::new_and_length(path).is_ok_and(|(direction, length)| {
-                    let filter = SpatialQueryFilter::from_mask(GameLayer::World);
-                    space
-                        .cast_ray(eye, direction, length, true, &filter)
-                        .is_none()
-                })
-            })
-            .min_by(|a, b| a.2.length_squared().total_cmp(&b.2.length_squared()));
-        let point = struck.map(|(target, at, _)| {
-            // Un corps debout est frappé à la poitrine, jamais dans une zone particulière.
-            let point = at + Vec3::Y * 1.1;
-            damage.write(DamageDealt {
-                target: *target,
-                amount: knife.damage,
-                point,
-                by: *id,
-            });
-            point
-        });
-        slashed.write(Slashed {
-            player: *id,
-            hit: point,
-        });
-        if point.is_some()
-            && let Some(stack) = inventory.find_mut(ItemKind::Knife)
-        {
-            stack.charge = stack.charge.saturating_sub(1);
-            if stack.charge == 0 {
-                inventory.take(ItemKind::Knife, 1);
-                broke.write(KnifeBroke { player: *id });
-            }
-        }
     }
 }
 

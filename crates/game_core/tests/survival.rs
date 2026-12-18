@@ -503,24 +503,6 @@ fn some_drowned_rise_once_unless_finished() {
 }
 
 #[test]
-fn the_knife_works_without_aiming_and_wears_out() {
-    for charge in [5, 1] {
-        let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(4.0, 17.2));
-        run.teleport(4.0, 18.3);
-        run.set::<Inventory>(|bag| bag.find_mut(ItemKind::Knife).unwrap().charge = charge);
-        run.set::<PlayerIntent>(|intent| {
-            intent.aim_direction = Vec3::NEG_Z;
-            intent.fire = true;
-        });
-        run.run(0.4);
-        assert_eq!(run.enemy().1.current, 105.0);
-        let left = run.get::<Inventory>().find(ItemKind::Knife).copied();
-        assert_eq!(left.map_or(0, |knife| knife.charge), charge - 1);
-        assert_eq!(left.is_none(), charge == 1, "un couteau usé se brise");
-    }
-}
-
-#[test]
 fn healing_takes_time_and_a_blow_interrupts_it() {
     let mut run = Run::quiet();
     let catalog = items();
@@ -586,6 +568,12 @@ fn only_a_lone_player_can_pause() {
 #[test]
 fn the_chest_is_shared_and_needs_to_be_close() {
     let mut run = Run::quiet();
+    let bandage = Stack {
+        item: ItemKind::Bandage,
+        count: 1,
+        charge: 0,
+    };
+    run.set::<Inventory>(|bag| assert!(bag.add(bandage, &items()).is_none()));
     let ask = |run: &mut Run, action| {
         run.app.world_mut().write_message(InventoryRequest {
             player: PlayerId(0),
@@ -603,14 +591,14 @@ fn the_chest_is_shared_and_needs_to_be_close() {
     assert_eq!(run.count(ItemKind::Pistol), 1, "arme en main refusée");
     ask(&mut run, InventoryAction::Store(1));
     assert_eq!(run.app.world().resource::<Stash>().0.len(), 1);
-    assert_eq!(run.count(ItemKind::Knife), 0);
+    assert_eq!(run.count(ItemKind::Bandage), 0);
     ask(&mut run, InventoryAction::Withdraw(0));
-    assert_eq!(run.count(ItemKind::Knife), 1);
+    assert_eq!(run.count(ItemKind::Bandage), 1);
     // Jeté au sol, un objet peut être repris.
     ask(&mut run, InventoryAction::Drop(1));
     let world = run.app.world_mut();
     let mut pickups = world.query::<&Pickup>();
-    assert!(pickups.iter(world).any(|p| p.0.item == ItemKind::Knife));
+    assert!(pickups.iter(world).any(|p| p.0.item == ItemKind::Bandage));
 }
 
 #[test]

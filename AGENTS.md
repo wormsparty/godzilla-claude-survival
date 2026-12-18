@@ -57,7 +57,6 @@ Explorer, trouver une ressource ou une clé, choisir entre combattre, contourner
 | Soin rapide | F | Haut |
 | Lampe | L | Bas |
 | Changer d'arme | Q | Droite |
-| Couteau | Clic gauche sans viser | RT sans viser |
 | Pause | Échap | Start |
 | Inventaire | Tab | Y |
 
@@ -69,7 +68,9 @@ Toutes les touches sont réassignables. La caméra se resserre à la visée et �
 - Le chargeur et la réserve sont distincts. Le HUD n'affiche les munitions qu'en visant ou en rechargeant.
 - Santé en paliers (bon, blessé, critique), lisible sur la posture d'Inès. Pas de régénération.
 - Soins : petit bandage, trousse complète. Une seule recette de combinaison : 2 bandages = 1 trousse.
-- Armes : couteau à usure, pistolet, fusil à pompe, pistolet de détresse (rare, étourdit et sert contre Ressac).
+- Armes : pistolet, fusil à pompe, pistolet de détresse (rare, étourdit et sert contre Ressac).
+- Pas de couteau ni d'attaque au corps à corps : retiré à la demande de l'utilisateur le 2026-12-18.
+- Tirer avec un chargeur vide lance le rechargement. Le clic à vide ne s'entend que s'il ne reste aucune munition.
 - Budget visé : assez de munitions pour tuer **environ 60 %** des ennemis. Les 40 % restants se contournent ou se fuient.
 - Ajustement discret : les conteneurs aléatoires peuvent favoriser ce qui manque, dans des bornes fixes. Les objets visibles posés dans le niveau ne changent jamais.
 
@@ -290,6 +291,8 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Visée** : les tirs partent de l'œil d'Inès (`BodyTuning::eye`), vers le point montré par le centre de l'écran. Le client calcule la direction, la simulation ajoute la dispersion.
 - **Animation** : squelette coupé à la taille par deux masques, jambes tournées vers le déplacement et buste vers l'arme. Le pack n'a pas de pas de côté : ils sont obtenus par cette torsion. Elle ne sert qu'en visant, sinon le corps entier se tourne. `ines.py` exporte des clés linéaires et lisse les jambes des cycles de marche et de course, dont le genou sautait d'une clé à l'autre.
 - **Caméra près des murs** : les sphères de collision rétrécissent à chaque étape (cou, épaule, recul), sinon la suivante part au contact du mur et la caméra tremble. Elle sonde aussi quelques degrés de chaque côté pour se rapprocher à l'avance. Le test `turning_in_a_corridor_is_steady` le garantit.
+- **Visée stable** : en visant, la position de la caméra ne dépend que du regard, sans lissage dans le temps. Sinon la vue glissait encore de 30 cm après l'arrêt de la souris près d'un mur. Le test `the_aimed_view_stops_with_the_mouse` le garantit.
+- **Corps et lampe en visant** : ils suivent la caméra à chaque image (`ShoulderCamera::focus_point`), pas `Facing`, qui avance à 60 Hz et tremblait sur l'écran à 144 Hz de l'utilisateur.
 - **Prise du pistolet** : `ines.py` replace les bras des poses de visée (`RAISE`, `SUPPORT`, `GRIP`), crosse dans la paume et main gauche refermée.
 - **Tirs** : aucun écho artificiel dans les fichiers sonores, il sonnait comme un tir dans un tuyau. Deux séries issues de vrais lieux, intérieur et plein air, choisies par la ressource `Acoustics` : chaque niveau doit la fixer.
 - **Réglages** : `main.player.ron`, `main.weapons.ron`, `main.camera.ron`, `default.bindings.ron` et `ines.character.ron`. `loading.rs` les publie comme ressources à la sortie du chargement.
@@ -304,6 +307,7 @@ périphériques → PlayerIntent → game_core (FixedUpdate, 60 Hz) → état + 
 - **Niveaux** : `assets/levels/*.level.ron` décrit murs, portes, meubles, lampes, objets et ennemis. `game_core` pose la simulation, `game_client/src/level` l'habille.
 - **Ennemis provisoires** : formes articulées par code (`creatures/`), en attendant M6. Un corps collé à la caméra est masqué.
 - **Décors fixes** : toujours passer par `InkBatch`, qui les fond par matériau et par secteur. Une lampe à ombres redessine six fois chaque entité. Seules les deux plus proches calculent la leur.
+- **Tri des objets visibles sur le processeur** : `main.rs` retire la capacité `INDIRECT_FIRST_INSTANCE`. La préparation par le GPU, vue par vue, prenait 7 ms par image dans l'hôpital, avec des pointes au-delà de 10 ms, contre moins de 4 ms sans elle. À réévaluer si un niveau dépasse quelques milliers d'objets.
 - **Fils d'exécution** : 6 au plus (`MAX_THREADS`). Avec les 28 de la machine, l'image prenait 24 ms au lieu de 7.
 - **Menus** : `ui::Overlay` dit quel menu recouvre le jeu. Leurs touches sont fixes jusqu'aux options de M8.
 - **Police** : Noto Sans réduite au latin. Celle de Bevy n'a pas tous les accents.
@@ -371,7 +375,7 @@ Déplacement, sprint, esquive, caméra d'épaule, visée, tir, rechargement, cla
 Santé, inventaire, coffre, objets, portes et clés, Noyé et Rampant, navigation, perception, salle sûre, sauvegarde, HUD.
 **Critères :** boucle complète sur un étage d'hôpital provisoire, où économiser ses munitions est un vrai choix.
 **Vérifié le 2026-12-18 :** étage parcouru du départ à la sortie par une simulation sans fenêtre, munitions suffisantes pour 50 à 70 % des ennemis (test), sauvegarde aller-retour. En jeu, par captures : ramassage, soin, coffre, sauvegarde, reprise, mort puis reprise, écran de fin, Noyé et Rampant. Hôpital, 1080p, RTX 4060 Ti, build de dev : 4,4 à 6,8 ms par image en moyenne, 5 à 11 ms au 99e centile, hors essais calés sur 60 Hz par le compositeur.
-**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. Ouvert : une barre noire qui clignote en bas à droite, caméra contre un mur ou derrière un comptoir, non reproduite. Les ennemis ne lui plaisent pas : modèles définitifs en M6.
+**Retours de l'utilisateur du 2026-12-18 :** repères d'objets, course en virage, immeubles flottants et textes corrigés. La barre noire en bas à droite était très probablement la bande sombre des murs, à 1 m du sol, qui traversait ce coin en visant l'horizon : elle est retirée, à confirmer par l'utilisateur. Les ennemis ne lui plaisent pas : modèles définitifs en M6.
 **Reste à valider :** une partie complète manette ou clavier en main, la tension et la rareté ressenties, le rendu des sons à l'oreille. Cocher M3 ensuite.
 
 ### [ ] M4 : Le monstre arrive
@@ -416,7 +420,7 @@ cargo wasm                       vérifie game_core et game_client en WASM
 
 - `game_core` se teste **sans fenêtre** (`MinimalPlugins`) : dégâts et plafonds, inventaire, transitions du monstre, directeur, sauvegarde aller-retour.
 - Test de préparation coop : certaines simulations tournent avec **deux joueurs** pilotés par des intentions artificielles.
-- Options de lancement en dev : `--scene <nom>` (`hospital`, `street`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra. L'écran de l'utilisateur est un 3440×1440 : vérifier aussi en 21:9.
+- Options de lancement en dev : `--scene <nom>` (`hospital`, `street`, `test`, `style`), `--seed <n>`, `--threads <n>`, `--screenshot <fichier>`, `--bench <images>` (donne aussi le temps GPU par passe), `--phase <nom>`, `--cycle <secondes>` (enchaîne les phases du monstre), `--blend <0..1>`, `--camera-offset <x,y,z>` (dans la salle de test : vue extérieure fixée sur Inès), `--frames <n,écart>` (captures successives), `--act <actions>` (pilote automatique), `--look <droite,haut>`, `--spawn <x,z>`, `--size <largeur,hauteur>`. `--act turn` fait tourner la caméra, `--act nod` la fait monter et descendre. L'écran de l'utilisateur est un 3440×1440 à 144 Hz, soit 6,9 ms par image : vérifier aussi en 21:9.
 - Vérifier une sensation sans clavier : `cargo dev -- --scene test --act aim,fire --frames 6,1 --screenshot <fichier>`. Le pilote automatique passe par les vraies entrées et ne capture pas la souris.
 - Aller droit à une situation : `cargo dev -- --scene street --phase rampage --spawn 1.2,-46`. Pour essayer des réglages sans toucher au dépôt, pointer `BEVY_ASSET_ROOT` vers un dossier qui contient une copie de `assets/`.
 - Écouter la musique en jeu : `cargo dev -- --scene style --cycle 8`.

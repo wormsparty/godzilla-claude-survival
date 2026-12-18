@@ -6,8 +6,8 @@ use game_core::{
     combat::{Weapon, WeaponCatalog},
     interaction::{Interacted, Outcome},
     inventory::{
-        Inventory, InventoryAction, InventoryRefused, InventoryRequest, ItemCatalog, ItemKind,
-        Refusal, Stack, Stash,
+        Inventory, InventoryAction, InventoryRefused, InventoryRequest, ItemCatalog, Refusal,
+        Stack, Stash,
     },
     player::PlayerId,
 };
@@ -215,7 +215,6 @@ fn amount(stack: &Stack, weapons: &WeaponCatalog) -> String {
         .and_then(|kind| weapons.weapons.get(&kind))
     {
         Some(spec) => format!("{} / {}", stack.charge, spec.magazine),
-        None if stack.item == ItemKind::Knife => format!("{}", stack.charge),
         None if stack.count > 1 => format!("x{}", stack.count),
         None => String::new(),
     }
