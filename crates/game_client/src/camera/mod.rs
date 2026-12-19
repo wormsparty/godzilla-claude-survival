@@ -11,12 +11,7 @@ use game_core::{
 };
 use serde::Deserialize;
 
-use crate::{
-    animation::CharacterModel,
-    monster::Tremor,
-    render::InkCamera,
-    settings::{Settings, fraction},
-};
+use crate::{animation::CharacterModel, render::InkCamera, settings::Settings};
 
 pub struct ClientCameraPlugin;
 
@@ -25,7 +20,7 @@ impl Plugin for ClientCameraPlugin {
         app.add_plugins(RonAssetPlugin::<CameraTuning>::new("camera.ron"))
             .add_systems(
                 Update,
-                (kick, follow, shake, hide_close_model)
+                (kick, follow, hide_close_model)
                     .chain()
                     .in_set(CameraSystems)
                     .run_if(in_state(AppState::InGame))
@@ -66,18 +61,6 @@ pub struct CameraTuning {
     turn_slope: f32,
     hide_distance: (f32, f32),
     recoil: Recoil,
-    shake: Shake,
-}
-
-/// Secousses du monstre. Rotation seule : la caméra ne peut donc pas entrer dans un mur.
-#[derive(Clone, Debug, Deserialize)]
-struct Shake {
-    /// Réglage de confort : 0 les supprime.
-    intensity: f32,
-    degrees: f32,
-    decay: f32,
-    /// Distance où une secousse ne compte plus que pour moitié.
-    falloff: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -117,8 +100,6 @@ pub struct ShoulderCamera {
     recoil_goal: Vec2,
     recoil: Vec2,
     shots: u32,
-    /// Secousse restante, 0 à 1.
-    tremor: f32,
 }
 
 impl ShoulderCamera {
@@ -136,7 +117,6 @@ impl ShoulderCamera {
             recoil_goal: Vec2::ZERO,
             recoil: Vec2::ZERO,
             shots: 0,
-            tremor: 0.0,
         }
     }
 
@@ -308,40 +288,6 @@ fn follow(
                 tuning.explore.fov.lerp(tuning.aim.fov, blend) + tuning.sprint_fov * camera.running;
             lens.fov = (fov + settings.field_of_view as f32).to_radians();
         }
-    }
-}
-
-/// Oscillation lente et douce plutôt qu'un bruit nerveux : on sent la masse, sans nausée.
-fn shake(
-    time: Res<Time>,
-    tuning: Res<CameraTuning>,
-    settings: Res<Settings>,
-    mut tremors: MessageReader<Tremor>,
-    mut cameras: Query<(&mut ShoulderCamera, &mut Transform)>,
-) {
-    let rules = &tuning.shake;
-    let t = time.elapsed_secs();
-    for tremor in tremors.read() {
-        for (mut camera, view) in &mut cameras {
-            let distance = view.translation.distance(tremor.at);
-            let felt = tremor.strength / (1.0 + distance / rules.falloff);
-            camera.tremor = camera.tremor.max(felt.min(1.0));
-        }
-    }
-    for (mut camera, mut view) in &mut cameras {
-        let size = camera.tremor
-            * rules.intensity
-            * fraction(settings.camera_shake)
-            * rules.degrees.to_radians();
-        let sway = Vec3::new(
-            (t * 31.0).sin() + 0.6 * (t * 47.0 + 1.0).sin(),
-            0.7 * (t * 27.0 + 2.0).sin() + 0.4 * (t * 41.0).sin(),
-            0.5 * (t * 23.0 + 0.5).sin(),
-        ) * size;
-        view.rotation *= Quat::from_euler(EulerRot::YXZ, sway.y, sway.x, sway.z);
-        camera
-            .tremor
-            .smooth_nudge(&0.0, rules.decay, time.delta_secs());
     }
 }
 

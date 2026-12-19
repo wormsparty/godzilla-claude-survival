@@ -4,19 +4,21 @@ use bevy::{
     camera_controller::free_camera::FreeCamera, light::CascadeShadowConfigBuilder, prelude::*,
 };
 use game_core::{
-    AppState,
+    AppState, NetId,
+    enemies::{
+        EnemyKind, Posture,
+        anatomy::{Clip, Moment},
+    },
     inventory::{Inventory, ItemCatalog, ItemKind, Stack},
     level::LevelData,
+    player::Facing,
 };
-use rand::{Rng, SeedableRng};
-use rand_pcg::Pcg32;
 
 use super::{LaunchOptions, range};
 use crate::camera::ShoulderCamera;
-use crate::monster::body;
+use crate::creatures::Figure;
 use crate::render::{
-    InkCamera, InkMaterial, InkParams, InkStyle, PaletteBlend, StyleAssets, WEBGL2,
-    ink_material::HatchTexture,
+    InkCamera, InkMaterial, InkParams, InkStyle, StyleAssets, WEBGL2, ink_material::HatchTexture,
 };
 
 pub struct ScenesPlugin;
@@ -61,7 +63,6 @@ fn spawn_scene(
     hatch: Res<HatchTexture>,
     options: Res<LaunchOptions>,
     items: Option<Res<ItemCatalog>>,
-    mut blend: ResMut<PaletteBlend>,
 ) {
     let Some(style) = styles.get(&assets.style) else {
         error!("style absent");
@@ -80,19 +81,12 @@ fn spawn_scene(
             range::spawn(&mut stage, options.spawn, range_kit(items.as_deref()));
             None
         }
-        "style" => {
-            street(&mut stage);
-            let giant = Vec3::new(7.0, 0.0, -112.0);
-            let stance = body::profile(giant);
-            stage.commands.spawn((stance, stance.body()));
-            blend.origin = giant + Vec3::Y * 40.0;
-            Some(
-                Transform::from_xyz(-1.6, 1.75, 9.0)
-                    .looking_at(Vec3::new(1.5, 12.0, -40.0), Vec3::Y),
-            )
+        "creatures" => {
+            creatures(&mut stage);
+            Some(Transform::from_xyz(0.0, 2.2, 7.5).looking_at(Vec3::new(0.0, 0.7, 0.0), Vec3::Y))
         }
         unknown => {
-            error!("scène inconnue : {unknown} (choix : hospital, street, avenue, test, style)");
+            error!("scène inconnue : {unknown} (choix : hospital, test, creatures)");
             Some(Transform::from_xyz(0.0, 2.0, 5.0))
         }
     };
@@ -176,179 +170,76 @@ fn range_kit(items: Option<&ItemCatalog>) -> Inventory {
     Inventory::new(items.slots, &kit, items)
 }
 
-/// Scène de M1 : une rue évacuée face à la mer.
-fn street(stage: &mut Stage) {
-    let mut rng = Pcg32::seed_from_u64(3);
-    let cube = stage.meshes.add(Cuboid::default());
-    let ground = stage.ink(1.05, 0.0);
-    let curb = stage.ink(1.35, 0.0);
-    let walls = [
-        stage.ink(0.8, 0.0),
-        stage.ink(1.05, 0.0),
-        stage.ink(1.3, 0.0),
-    ];
-    let glass = stage.ink(0.25, 0.0);
-    let lit = stage.ink(0.5, 1.2);
-    let metal = stage.ink(0.5, 0.0);
-
-    let block =
-        |commands: &mut Commands, material: &MeshMaterial3d<InkMaterial>, at: Vec3, size: Vec3| {
-            commands.spawn((
-                Mesh3d(cube.clone()),
-                material.clone(),
-                Transform::from_translation(at).with_scale(size),
-            ));
-        };
+/// Ennemis immobiles dans toutes leurs poses, pour juger les modèles.
+fn creatures(stage: &mut Stage) {
+    let floor = stage.ink(0.95, 0.0);
+    let slab = stage.meshes.add(Cuboid::new(40.0, 0.2, 30.0));
     let commands = &mut *stage.commands;
-
-    block(
-        commands,
-        &ground,
-        Vec3::new(0.0, -0.5, -150.0),
-        Vec3::new(400.0, 1.0, 400.0),
-    );
-    for side in [-1.0f32, 1.0] {
-        block(
-            commands,
-            &curb,
-            Vec3::new(side * 7.0, 0.08, -38.0),
-            Vec3::new(3.0, 0.16, 110.0),
-        );
-        let mut z = 14.0;
-        while z > -88.0 {
-            let depth = rng.random_range(9.0..15.0f32);
-            let floors = rng.random_range(2..=5);
-            let height = floors as f32 * 3.4 + 1.2;
-            let wall = &walls[rng.random_range(0..walls.len())];
-            let center = z - depth / 2.0;
-            block(
-                commands,
-                wall,
-                Vec3::new(side * 14.5, height / 2.0, center),
-                Vec3::new(12.0, height, depth),
-            );
-            // Corniche, puis fenêtres légèrement en saillie.
-            block(
-                commands,
-                &curb,
-                Vec3::new(side * 14.5, height, center),
-                Vec3::new(12.7, 0.5, depth + 0.3),
-            );
-            let columns = (depth / 2.6) as i32;
-            for floor in 0..floors {
-                for column in 0..columns {
-                    let along = z - (column as f32 + 0.5) * depth / columns as f32;
-                    let pane = if rng.random_bool(0.02) { &lit } else { &glass };
-                    let at = Vec3::new(side * 8.5, floor as f32 * 3.4 + 2.2, along);
-                    block(commands, pane, at, Vec3::new(0.12, 1.8, 1.2));
-                    let sill = at - Vec3::Y * 1.0;
-                    block(commands, &curb, sill, Vec3::new(0.5, 0.14, 1.5));
-                }
-            }
-            z -= depth + rng.random_range(0.0..2.2);
-        }
-        // Voitures abandonnées.
-        for z in [-6.0, -19.0, -41.0] {
-            let at = Vec3::new(side * 4.2, 0.0, z + side * 4.0);
-            block(
-                commands,
-                &walls[1],
-                at + Vec3::Y * 0.65,
-                Vec3::new(1.8, 0.7, 4.3),
-            );
-            block(
-                commands,
-                &glass,
-                at + Vec3::new(0.0, 1.25, 0.2),
-                Vec3::new(1.5, 0.6, 2.2),
-            );
-        }
-    }
-    for (index, z) in [2.0, -16.0, -34.0, -52.0].into_iter().enumerate() {
-        let side = if index % 2 == 0 { 1.0 } else { -1.0 };
-        let top = Vec3::new(side * 5.8, 6.0, z);
-        block(
-            commands,
-            &metal,
-            top - Vec3::Y * 3.0,
-            Vec3::new(0.16, 6.0, 0.16),
-        );
-        block(
-            commands,
-            &metal,
-            top - Vec3::X * side * 0.7,
-            Vec3::new(1.5, 0.12, 0.16),
-        );
-        // Un lampadaire sur deux fonctionne encore.
-        if index != 2 {
-            let lamp = top - Vec3::new(side * 1.4, 0.15, 0.0);
-            block(commands, &lit, lamp, Vec3::new(0.5, 0.12, 0.25));
+    commands.spawn((Mesh3d(slab), floor, Transform::from_xyz(0.0, -0.1, 0.0)));
+    commands.spawn((
+        PointLight {
+            intensity: 1.4 * 4.0 * std::f32::consts::PI,
+            range: 16.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(-2.0, 4.0, 5.0),
+    ));
+    use Clip::*;
+    use EnemyKind::*;
+    for (row, (kind, outfit, poses)) in [
+        (
+            Drowned,
+            0,
+            [
+                (Idle, 0.3),
+                (Walk, 0.2),
+                (Attack, 0.35),
+                (Attack, 0.7),
+                (Stunned, 0.7),
+            ],
+        ),
+        (
+            Drowned,
+            1,
+            [
+                (Crawl, 0.4),
+                (CrawlAttack, 0.3),
+                (Fall, 0.8),
+                (Rise, 0.9),
+                (Walk, 0.9),
+            ],
+        ),
+        (
+            Crawler,
+            0,
+            [
+                (Idle, 0.4),
+                (Walk, 0.2),
+                (Attack, 0.5),
+                (Attack, 0.8),
+                (Fall, 0.6),
+            ],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (column, (clip, at)) in poses.into_iter().enumerate() {
+            let x = (column as f32 - 2.0) * 2.0;
+            let z = row as f32 * 2.0 - 2.5;
             commands.spawn((
-                PointLight {
-                    // Le shader attend une luminosité graphique, pas des lumens.
-                    intensity: 1.9 * 4.0 * std::f32::consts::PI,
-                    range: 13.0,
-                    shadow_maps_enabled: index == 0,
-                    ..default()
-                },
-                Transform::from_translation(lamp - Vec3::Y * 0.3),
+                NetId(outfit),
+                Figure(kind),
+                Posture::still(Moment {
+                    clip,
+                    at,
+                    rate: 0.0,
+                }),
+                // De trois quarts, face à la caméra.
+                Facing(std::f32::consts::PI - 0.5),
+                Transform::from_xyz(x, 0.0, z),
             ));
         }
     }
-
-    // Silhouette humaine provisoire, pour donner l'échelle.
-    let (coat, skin, hair) = (
-        stage.ink(0.75, 0.0),
-        stage.ink(1.9, 0.0),
-        stage.ink(0.2, 0.0),
-    );
-    let parts = [
-        (
-            stage.meshes.add(Capsule3d::new(0.2, 0.42)),
-            &coat,
-            Vec3::new(0.0, 1.16, 0.0),
-        ),
-        (
-            stage.meshes.add(Capsule3d::new(0.085, 0.68)),
-            &hair,
-            Vec3::new(-0.11, 0.42, 0.0),
-        ),
-        (
-            stage.meshes.add(Capsule3d::new(0.085, 0.68)),
-            &hair,
-            Vec3::new(0.11, 0.42, 0.06),
-        ),
-        (
-            stage.meshes.add(Capsule3d::new(0.055, 0.5)),
-            &skin,
-            Vec3::new(-0.27, 1.1, 0.0),
-        ),
-        (
-            stage.meshes.add(Capsule3d::new(0.055, 0.5)),
-            &skin,
-            Vec3::new(0.27, 1.1, 0.0),
-        ),
-        (
-            stage.meshes.add(Sphere::new(0.115)),
-            &skin,
-            Vec3::new(0.0, 1.6, -0.02),
-        ),
-        (
-            stage.meshes.add(Capsule3d::new(0.11, 0.32)),
-            &hair,
-            Vec3::new(0.0, 1.48, 0.07),
-        ),
-    ];
-    stage
-        .commands
-        .spawn((Transform::from_xyz(-0.95, 0.0, 3.2), Visibility::default()))
-        .with_children(|parent| {
-            for (mesh, material, at) in parts {
-                parent.spawn((
-                    Mesh3d(mesh),
-                    material.clone(),
-                    Transform::from_translation(at),
-                ));
-            }
-        });
 }

@@ -9,14 +9,16 @@ use bevy::{
 use game_core::{
     AppState, GameCorePlugin, NetId,
     avian3d::prelude::*,
-    combat::{DamageDealt, Health, PlayerHurt, Weapon, WeaponCatalog, WeaponKind},
-    enemies::{Body, Brain, Enemy, EnemyCatalog, EnemyKind, EnemyState, Noise, SpawnIndex},
+    combat::{DamageDealt, Health, PlayerHurt, ShotFired, Weapon, WeaponCatalog, WeaponKind},
+    enemies::{
+        Anatomies, Body, Brain, Enemy, EnemyCatalog, EnemyKind, EnemyState, Noise, Posture,
+        SpawnIndex, Zone, anatomy,
+    },
     interaction::{Interacted, Outcome, Pickup},
     inventory::{Inventory, InventoryAction, InventoryRequest, ItemCatalog, ItemKind, Stack},
-    level::{Door, LevelData, Lock},
-    monster::{MonsterPhase, RequestMonsterPhase},
+    level::{Ajar, Door, LevelData, Lock, Shape},
     navigation::{self, Navigation},
-    player::{Dodge, PlayerId, PlayerIntent, PlayerTuning, RequestPause, Vitals},
+    player::{Dodge, Facing, PlayerId, PlayerIntent, PlayerTuning, RequestPause, Vitals},
     save::{PendingRestore, SaveDone, SaveOutcome, SaveRequested, SaveSlot},
 };
 
@@ -34,6 +36,24 @@ fn weapons() -> WeaponCatalog {
 
 fn enemies() -> EnemyCatalog {
     ron::from_str(include_str!("../../../assets/data/main.enemies.ron")).unwrap()
+}
+
+fn anatomies() -> Anatomies {
+    let read = |text: &str| ron::from_str(text).unwrap();
+    Anatomies(
+        [
+            (
+                EnemyKind::Drowned,
+                read(include_str!("../../../assets/data/drowned.anatomy.ron")),
+            ),
+            (
+                EnemyKind::Crawler,
+                read(include_str!("../../../assets/data/crawler.anatomy.ron")),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 fn tuning() -> PlayerTuning {
@@ -59,6 +79,7 @@ impl Run {
         .insert_resource(weapons())
         .insert_resource(items())
         .insert_resource(enemies())
+        .insert_resource(anatomies())
         .insert_resource(level)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,
@@ -204,7 +225,7 @@ impl Run {
         (*brain, *health, position.0)
     }
 
-    fn hit_enemy(&mut self, amount: f32, height: f32) {
+    fn hit_enemy(&mut self, amount: f32, zone: Zone) {
         let world = self.app.world_mut();
         let mut query = world.query_filtered::<(&NetId, &Position), With<Enemy>>();
         let (target, at) = query
@@ -215,10 +236,57 @@ impl Run {
         world.write_message(DamageDealt {
             target,
             amount,
-            point: at + Vec3::Y * height,
+            zone: Some(zone),
+            point: at,
             by: PlayerId(0),
         });
         self.run(0.05);
+    }
+
+    /// Centre d'une zone, là où le modèle la montre.
+    fn zone(&mut self, zone: Zone) -> Vec3 {
+        let world = self.app.world_mut();
+        let mut query = world.query::<(&Enemy, &Position, &Facing, &Posture)>();
+        let (enemy, at, facing, posture) = query.iter(world).next().unwrap();
+        let place = Isometry3d::new(at.0, facing.rotation());
+        let spec = &enemies().kinds[&enemy.0];
+        anatomy::zones(spec, &anatomies().0[&enemy.0], posture, place)
+            .unwrap()
+            .into_iter()
+            .find(|volume| volume.zone == zone)
+            .map(|volume| (volume.from + volume.to) / 2.0)
+            .unwrap()
+    }
+
+    /// Tire une balle parfaitement droite vers une zone et renvoie ce qu'elle a touché.
+    fn shoot(&mut self, zone: Zone) -> Option<Zone> {
+        // Vu de dos, un Noyé voûté ne montre que le haut de son crâne.
+        let lift = if zone == Zone::Head { 0.06 } else { 0.0 };
+        let at = self.zone(zone) + Vec3::Y * lift;
+        let eye = tuning().body.eye(self.get::<Position>().0);
+        let mut catalog = self.app.world_mut().resource_mut::<WeaponCatalog>();
+        for spec in catalog.weapons.values_mut() {
+            (spec.spread.steady, spec.spread.raising) = (0.0, 0.0);
+            (spec.spread.per_shot, spec.spread.max) = (0.0, 0.0);
+        }
+        self.set::<game_core::combat::Aim>(|aim| aim.spread = 0.0);
+        self.set::<PlayerIntent>(|intent| {
+            intent.aim_direction = (at - eye).normalize();
+            intent.fire = true;
+        });
+        let mut cursor = self
+            .app
+            .world()
+            .resource::<Messages<ShotFired>>()
+            .get_cursor_current();
+        self.app.update();
+        cursor
+            .read(self.app.world().resource::<Messages<ShotFired>>())
+            .next()
+            .expect("elle n'a pas tiré")
+            .traces[0]
+            .impact?
+            .zone
     }
 
     fn count(&mut self, item: ItemKind) -> u32 {
@@ -232,7 +300,6 @@ fn the_whole_floor_can_be_completed() {
     open.enemies.clear();
     // `walk_to` suit la navigation des ennemis, qui exclut les salles sûres.
     open.safe_rooms.clear();
-    open.next = None;
     let mut run = Run::with_level(open);
     run.enter();
     run.add_player(0);
@@ -285,7 +352,7 @@ fn the_whole_floor_can_be_completed() {
 }
 
 #[test]
-fn every_item_enemy_and_container_is_reachable() {
+fn every_item_and_enemy_is_reachable() {
     let level = level();
     let mut open = level.clone();
     for door in &mut open.doors {
@@ -305,7 +372,6 @@ fn every_item_enemy_and_container_is_reachable() {
         .items
         .iter()
         .map(|item| (item.at.xz(), 1.4))
-        .chain(level.containers.iter().map(|c| (c.place.at, 1.3)))
         .chain(level.enemies.iter().map(|e| (e.place.at, 0.05)));
     for (spot, reach) in spots {
         let close = (0..16)
@@ -338,18 +404,6 @@ fn ammunition_covers_about_sixty_percent_of_the_enemies() {
         .map(|spot| rounds(&spot.stack))
         .chain(items.starting_kit.iter().map(rounds))
         .sum();
-    let hidden: f32 = level
-        .containers
-        .iter()
-        .map(|container| {
-            let table = &items.loot[&container.table];
-            let total: f32 = table.iter().map(|loot| loot.weight).sum();
-            table
-                .iter()
-                .map(|loot| loot.stack.as_ref().map_or(0.0, rounds) * loot.weight / total)
-                .sum::<f32>()
-        })
-        .sum();
     let needed: f32 = level
         .enemies
         .iter()
@@ -358,7 +412,7 @@ fn ammunition_covers_about_sixty_percent_of_the_enemies() {
             spec.health + spec.rise.chance * spec.rise.health
         })
         .sum();
-    let share = (visible + hidden) / needed;
+    let share = visible / needed;
     assert!((0.55..=0.7).contains(&share), "part couverte : {share:.2}");
 }
 
@@ -460,16 +514,177 @@ fn a_crawler_hears_a_shot_through_walls_but_not_creeping_steps() {
 #[test]
 fn leg_shots_cripple_and_head_shots_kill_faster() {
     let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(30.0, 13.0));
-    run.hit_enemy(25.0, 0.5);
-    run.hit_enemy(25.0, 0.5);
+    run.hit_enemy(25.0, Zone::Leg);
+    run.hit_enemy(25.0, Zone::Leg);
     let world = run.app.world_mut();
     let mut bodies = world.query::<&Body>();
     assert!(bodies.iter(world).next().unwrap().crippled);
     assert_eq!(run.enemy().1.current, 100.0);
 
-    let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(30.0, 13.0));
-    run.hit_enemy(25.0, 1.65);
-    assert_eq!(run.enemy().1.current, 75.0);
+    // Deux balles de pistolet dans la tête, cinq dans le corps.
+    let damage = weapons().weapons[&WeaponKind::Pistol].damage;
+    for (zone, needed) in [(Zone::Head, 2), (Zone::Torso, 5)] {
+        let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(30.0, 13.0));
+        for _ in 1..needed {
+            run.hit_enemy(damage, zone);
+            assert!(Enemy::is_alive(&run.enemy().0.state), "{zone:?}");
+        }
+        run.hit_enemy(damage, zone);
+        assert!(!Enemy::is_alive(&run.enemy().0.state), "{zone:?}");
+    }
+    let mut run = Run::duel(EnemyKind::Crawler, Vec2::new(30.0, 13.0));
+    run.hit_enemy(damage, Zone::Head);
+    assert_eq!(run.enemy().0.state, EnemyState::Dead);
+}
+
+/// La zone suit le modèle : debout, de profil, en marche, en attaque, à terre, en rampant.
+#[test]
+fn bullets_hit_the_part_they_are_aimed_at() {
+    let cases: [(&str, EnemyState, bool); 5] = [
+        ("au repos", EnemyState::Idle, false),
+        (
+            "en attaque",
+            EnemyState::Attack {
+                elapsed: 0.3,
+                landed: true,
+            },
+            false,
+        ),
+        (
+            "à terre",
+            EnemyState::Down {
+                left: 60.0,
+                rises: false,
+            },
+            false,
+        ),
+        ("sonné", EnemyState::Stunned { left: 60.0 }, false),
+        ("en rampant", EnemyState::Stunned { left: 60.0 }, true),
+    ];
+    for (name, state, crippled) in cases {
+        // Couché sur le dos, pieds vers elle, son corps cache sa tête : c'est attendu.
+        let hidden = name == "à terre";
+        let last = if hidden { 60.0 } else { 200.0 };
+        for yaw in [0.0f32, 90.0, last] {
+            let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(4.0, 17.0));
+            run.teleport(4.0, 19.6);
+            let hold = |run: &mut Run| {
+                let world = run.app.world_mut();
+                let mut query = world.query::<(&mut Brain, &mut Body, &mut Facing)>();
+                for (mut brain, mut body, mut facing) in query.iter_mut(world) {
+                    brain.state = state;
+                    body.crippled = crippled;
+                    facing.0 = yaw.to_radians();
+                }
+            };
+            run.set::<PlayerIntent>(|intent| intent.aiming = true);
+            for zone in [Zone::Head, Zone::Leg] {
+                // Le temps de lever l'arme, et que la posture s'installe.
+                for _ in 0..72 {
+                    hold(&mut run);
+                    run.app.update();
+                }
+                let hit = run.shoot(zone);
+                if zone == Zone::Head {
+                    assert_eq!(hit, Some(zone), "{name}, {yaw} degrés");
+                } else {
+                    assert!(hit.is_some(), "{name}, {yaw} degrés : rien touché");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn weapons_take_time_to_switch_and_cannot_fire_meanwhile() {
+    let mut run = Run::quiet();
+    let shotgun = Stack {
+        item: ItemKind::Shotgun,
+        count: 1,
+        charge: 2,
+    };
+    run.set::<Inventory>(|bag| assert!(bag.add(shotgun, &items()).is_none()));
+    let before = run.get::<Weapon>().loaded;
+    let catalog = weapons().weapons;
+    let stow = catalog[&WeaponKind::Pistol].stow_seconds;
+    let draw = catalog[&WeaponKind::Shotgun].draw_seconds;
+    run.set::<PlayerIntent>(|intent| {
+        intent.aiming = true;
+        intent.next_weapon = true;
+    });
+    run.run(stow * 0.6);
+    assert_eq!(run.get::<Weapon>().kind, WeaponKind::Pistol);
+    // Les crans suivants de la molette n'annulent pas le premier.
+    run.set::<PlayerIntent>(|intent| {
+        intent.next_weapon = true;
+        intent.fire = true;
+    });
+    run.run(stow * 0.6);
+    let weapon = run.get::<Weapon>();
+    assert_eq!((weapon.kind, weapon.loaded), (WeaponKind::Shotgun, 2));
+    run.set::<PlayerIntent>(|intent| intent.fire = true);
+    run.run(draw * 0.5);
+    assert!(run.get::<Weapon>().is_switching());
+    assert_eq!(run.get::<Weapon>().loaded, 2, "tir pendant le changement");
+    run.run(draw + 0.5);
+    run.set::<PlayerIntent>(|intent| intent.fire = true);
+    run.run(0.1);
+    assert_eq!(run.get::<Weapon>().loaded, 1);
+    run.run(1.0);
+    run.set::<PlayerIntent>(|intent| intent.previous_weapon = true);
+    run.run(1.5);
+    let weapon = run.get::<Weapon>();
+    assert_eq!((weapon.kind, weapon.loaded), (WeaponKind::Pistol, before));
+}
+
+/// Un battant traversé par un meuble ou un mur se verrait aussitôt.
+#[test]
+fn doors_open_flat_without_crossing_anything() {
+    let level = level();
+    let inside = |shape: &Shape, at: Vec2| {
+        let local = Quat::from_rotation_y(-shape.yaw)
+            * Vec3::new(at.x - shape.center.x, 0.0, at.y - shape.center.z);
+        local.x.abs() < shape.size.x / 2.0 && local.z.abs() < shape.size.z / 2.0
+    };
+    for door in &level.doors {
+        let yaw = level.wall_yaw(door.at);
+        let turn = |x: f32, z: f32| (Quat::from_rotation_y(yaw) * Vec3::new(x, 0.0, z)).xz();
+        for side in [-1.0, 1.0] {
+            for step in 0..=24 {
+                let (sin, cos) = (step as f32 / 24.0 * std::f32::consts::PI).sin_cos();
+                for reach in [0.1, 0.3, 0.5, 0.7, 0.85, 1.0] {
+                    let length = door.width * reach;
+                    let x = door.hinge * (door.width / 2.0 - length * cos);
+                    let at = door.at + turn(x, side * (0.17 + length * sin));
+                    let crossed = level.shapes().into_iter().find(|s| inside(s, at));
+                    assert!(
+                        crossed.is_none(),
+                        "porte {} côté {side} : {crossed:?}",
+                        door.at
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_closed_door_stops_the_player_until_its_leaf_has_moved() {
+    let mut run = Run::quiet();
+    run.teleport(5.0, 16.2);
+    run.set::<PlayerIntent>(|intent| intent.movement = Vec2::NEG_Y);
+    run.run(1.5);
+    assert!(run.get::<Position>().0.z > 15.1, "porte fermée traversée");
+    assert_eq!(run.use_at(Vec2::new(5.0, 15.0)), Some(Outcome::DoorOpened));
+    run.run(1.5);
+    assert!(run.get::<Position>().0.z < 14.5, "porte ouverte bloquée");
+    let world = run.app.world_mut();
+    let mut leaves = world.query::<(&Door, &Ajar)>();
+    assert!(
+        leaves
+            .iter(world)
+            .any(|(door, ajar)| door.open && ajar.0 == 1.0)
+    );
 }
 
 #[test]
@@ -479,14 +694,14 @@ fn some_drowned_rise_once_unless_finished() {
         let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(30.0, 13.0));
         run.app
             .insert_resource(game_core::rng::GameRng::from_seed(seed));
-        run.hit_enemy(500.0, 1.1);
+        run.hit_enemy(500.0, Zone::Torso);
         assert!(matches!(run.enemy().0.state, EnemyState::Down { .. }));
         run.run(11.0);
         match run.enemy().0.state {
             EnemyState::Dead => {}
             _ => {
                 rose += 1;
-                run.hit_enemy(500.0, 1.1);
+                run.hit_enemy(500.0, Zone::Torso);
                 run.run(11.0);
                 assert_eq!(run.enemy().0.state, EnemyState::Dead, "une seule fois");
             }
@@ -495,8 +710,8 @@ fn some_drowned_rise_once_unless_finished() {
     assert!((2..=14).contains(&rose), "{rose} relevés sur 24");
 
     let mut run = Run::duel(EnemyKind::Drowned, Vec2::new(30.0, 13.0));
-    run.hit_enemy(500.0, 1.1);
-    run.hit_enemy(40.0, 0.2);
+    run.hit_enemy(500.0, Zone::Torso);
+    run.hit_enemy(40.0, Zone::Torso);
     assert_eq!(run.enemy().0.state, EnemyState::Dead, "achevé au sol");
 }
 
@@ -612,22 +827,12 @@ fn saving_restores_the_same_game() {
         run.use_at(Vec2::new(19.1, 19.0)),
         Some(Outcome::Took(_))
     ));
-    run.hit_enemy(1000.0, 1.0);
-    run.hit_enemy(1000.0, 0.2);
+    run.hit_enemy(1000.0, Zone::Torso);
+    run.hit_enemy(1000.0, Zone::Torso);
     run.set::<Health>(|health| health.current = 51.0);
     run.set::<Weapon>(|weapon| weapon.loaded = 3);
     run.teleport(15.6, 20.4);
 
-    let phase = |run: &mut Run, phase| {
-        run.app.world_mut().write_message(RequestMonsterPhase {
-            phase,
-            forced: true,
-        });
-        run.run(0.1);
-    };
-    phase(&mut run, MonsterPhase::Rampage);
-    assert_eq!(save(&mut run), Some(SaveOutcome::Forbidden));
-    phase(&mut run, MonsterPhase::Dormant);
     assert_eq!(save(&mut run), Some(SaveOutcome::Saved));
 
     let game = run.app.world().resource::<SaveSlot>().load().unwrap();

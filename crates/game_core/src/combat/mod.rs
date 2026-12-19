@@ -10,10 +10,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     NetId,
     data::RonAssetPlugin,
-    enemies::{Enemy, Noise},
+    enemies::{Enemy, Noise, Targets, Zone},
     inventory::{Inventory, ItemKind},
-    level::GameLayer,
-    monster::GiantPart,
     player::{Dodge, Momentum, PlayerId, PlayerIntent, PlayerSystems, PlayerTuning, Vitals},
     rng::GameRng,
 };
@@ -77,6 +75,9 @@ pub struct WeaponSpec {
     pub magazine: u32,
     pub shot_interval: f32,
     pub reload_seconds: f32,
+    /// Temps pour ranger cette arme, puis pour la sortir.
+    pub stow_seconds: f32,
+    pub draw_seconds: f32,
     pub spread: SpreadSpec,
 }
 
@@ -99,7 +100,21 @@ pub struct Weapon {
     pub loaded: u32,
     /// Temps écoulé du rechargement en cours.
     pub reloading: Option<f32>,
+    pub switching: Option<Switch>,
     cooldown: f32,
+}
+
+/// Changement d'arme en cours, avec le temps écoulé de l'étape.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Switch {
+    /// L'arme en main est encore l'ancienne.
+    Stow {
+        to: WeaponKind,
+        elapsed: f32,
+    },
+    Draw {
+        elapsed: f32,
+    },
 }
 
 impl Weapon {
@@ -108,12 +123,39 @@ impl Weapon {
             kind,
             loaded,
             reloading: None,
+            switching: None,
             cooldown: 0.0,
         }
     }
 
     pub fn is_reloading(&self) -> bool {
         self.reloading.is_some()
+    }
+
+    pub fn is_switching(&self) -> bool {
+        self.switching.is_some()
+    }
+
+    /// Les mains sont prises : ni visée, ni tir, ni rechargement.
+    pub fn is_busy(&self) -> bool {
+        self.is_reloading() || self.is_switching()
+    }
+
+    /// Arme en main, ou en train d'y arriver.
+    pub fn uses(&self, kind: WeaponKind) -> bool {
+        self.kind == kind || matches!(self.switching, Some(Switch::Stow { to, .. }) if to == kind)
+    }
+
+    /// Range l'arme pour sortir celle-ci. Sans effet pendant un autre changement : un coup de
+    /// molette envoie souvent plusieurs crans, qui annuleraient le premier.
+    pub fn switch_to(&mut self, kind: WeaponKind) {
+        if kind != self.kind && !self.is_switching() {
+            self.cancel_reload();
+            self.switching = Some(Switch::Stow {
+                to: kind,
+                elapsed: 0.0,
+            });
+        }
     }
 
     /// Interrompre un rechargement ne coûte aucune balle.
@@ -152,6 +194,8 @@ pub struct Impact {
     pub normal: Vec3,
     /// Absent pour le décor.
     pub target: Option<NetId>,
+    /// Partie du corps touchée, pour un ennemi.
+    pub zone: Option<Zone>,
 }
 
 #[derive(Message, Clone, Debug, Serialize, Deserialize)]
@@ -186,6 +230,7 @@ pub struct ReloadStarted {
 pub struct DamageDealt {
     pub target: NetId,
     pub amount: f32,
+    pub zone: Option<Zone>,
     pub point: Vec3,
     pub by: PlayerId,
 }
@@ -204,16 +249,46 @@ pub struct Died {
     pub target: NetId,
 }
 
-/// Change d'arme. Le chargeur de chacune reste noté dans l'inventaire.
-fn swap(mut players: Query<(&PlayerIntent, &Inventory, &Dodge, &mut Weapon, &mut Aim)>) {
-    for (intent, inventory, dodge, mut weapon, mut aim) in &mut players {
-        if !intent.swap_weapon || dodge.is_active() {
-            continue;
+/// Change d'arme : ranger l'une, sortir l'autre. Le chargeur de chacune reste noté dans
+/// l'inventaire.
+fn swap(
+    time: Res<Time>,
+    catalog: Res<WeaponCatalog>,
+    mut players: Query<(&PlayerIntent, &Inventory, &Dodge, &Vitals, &mut Weapon)>,
+) {
+    for (intent, inventory, dodge, vitals, mut weapon) in &mut players {
+        let step = i32::from(intent.next_weapon) - i32::from(intent.previous_weapon);
+        if step != 0
+            && !dodge.is_active()
+            && vitals.hands_free()
+            && let Some(next) = inventory.weapon_after(weapon.kind, step)
+        {
+            weapon.switch_to(next);
         }
-        if let Some(next) = inventory.next_weapon(weapon.kind) {
-            let loaded = inventory.find(next.item()).map_or(0, |stack| stack.charge);
-            *weapon = Weapon::new(next, loaded);
-            aim.raised = 0.0;
+        let (Some(switching), Some(spec)) = (weapon.switching, catalog.weapons.get(&weapon.kind))
+        else {
+            continue;
+        };
+        let dt = time.delta_secs();
+        match switching {
+            Switch::Stow { to, elapsed } if elapsed + dt < spec.stow_seconds => {
+                weapon.switching = Some(Switch::Stow {
+                    to,
+                    elapsed: elapsed + dt,
+                });
+            }
+            Switch::Stow { to, .. } => {
+                // Jetée entre-temps : elle ressort celle qu'elle avait.
+                let kind = inventory.find(to.item()).map_or(weapon.kind, |_| to);
+                let loaded = inventory.find(kind.item()).map_or(0, |s| s.charge);
+                *weapon = Weapon::new(kind, loaded);
+                weapon.switching = Some(Switch::Draw { elapsed: 0.0 });
+            }
+            Switch::Draw { elapsed } => {
+                let elapsed = elapsed + dt;
+                weapon.switching =
+                    (elapsed < spec.draw_seconds).then_some(Switch::Draw { elapsed });
+            }
         }
     }
 }
@@ -239,7 +314,8 @@ fn aim(
         let Some(spec) = catalog.weapons.get(&weapon.kind) else {
             continue;
         };
-        let raising = intent.aiming && !dodge.is_active() && vitals.hands_free();
+        let raising =
+            intent.aiming && !dodge.is_active() && vitals.hands_free() && !weapon.is_switching();
         let step = time.delta_secs() / tuning.raise_seconds;
         if !raising {
             aim.raised = (aim.raised - step).max(0.0);
@@ -286,6 +362,7 @@ fn reload(
             && !dodge.is_active()
             && weapon.loaded < spec.magazine
             && vitals.hands_free()
+            && !weapon.is_switching()
             && inventory.count(spec.ammunition) > 0
         {
             weapon.reloading = Some(0.0);
@@ -301,9 +378,7 @@ fn fire(
     time: Res<Time>,
     tuning: Res<PlayerTuning>,
     catalog: Res<WeaponCatalog>,
-    space: SpatialQuery,
-    // Une porte ou une carcasse a un identifiant, mais reste un décor.
-    targets: Query<&NetId, Or<(With<Health>, With<GiantPart>)>>,
+    targets: Targets,
     mut rng: ResMut<GameRng>,
     mut players: Query<(
         Entity,
@@ -326,7 +401,7 @@ fn fire(
         let Some(spec) = catalog.weapons.get(&weapon.kind) else {
             continue;
         };
-        let ready = aim.raised >= 1.0 && weapon.cooldown <= 0.0 && !weapon.is_reloading();
+        let ready = aim.raised >= 1.0 && weapon.cooldown <= 0.0 && !weapon.is_busy();
         if !intent.fire || !ready {
             continue;
         }
@@ -343,21 +418,17 @@ fn fire(
         aim.spread = (aim.spread + spec.spread.per_shot).min(spec.spread.max);
 
         let origin = tuning.body.eye(position.0);
-        let filter = SpatialQueryFilter::from_mask([GameLayer::World, GameLayer::Hostile])
-            .with_excluded_entities([entity]);
         let mut traces = Vec::with_capacity(spec.pellets as usize);
         for _ in 0..spec.pellets {
             let direction = scatter(direction, spec.pellet_spread, &mut *rng);
-            let hit = space.cast_ray(origin, direction, spec.range, true, &filter);
-            let distance = hit.as_ref().map_or(spec.range, |hit| hit.distance);
+            let hit = targets.trace(origin, direction, spec.range, entity);
+            let distance = hit.map_or(spec.range, |hit| hit.distance);
             let end = origin + direction * distance;
-            let target = hit
-                .as_ref()
-                .and_then(|hit| targets.get(hit.entity).ok().copied());
-            if let Some(target) = target {
+            if let Some(target) = hit.and_then(|hit| hit.target) {
                 damage.write(DamageDealt {
                     target,
                     amount: spec.damage * 1f32.lerp(spec.far_damage, distance / spec.range),
+                    zone: hit.and_then(|hit| hit.zone),
                     point: end,
                     by: *id,
                 });
@@ -367,7 +438,8 @@ fn fire(
                 impact: hit.map(|hit| Impact {
                     point: end,
                     normal: hit.normal,
-                    target,
+                    target: hit.target,
+                    zone: hit.zone,
                 }),
             });
         }

@@ -1,4 +1,4 @@
-//! Habillage provisoire d'un niveau : murs, portes, meubles, objets, lampes, lampe torche.
+//! Habillage du niveau : murs, portes, meubles, objets, lampes, lampe torche.
 
 use std::f32::consts::{PI, TAU};
 
@@ -8,17 +8,14 @@ use bevy::{
 };
 use game_core::{
     AppState,
-    interaction::{Container, Pickup},
+    interaction::Pickup,
     inventory::ItemKind,
-    level::{Door, LevelData, LevelSystems, Lock, PropKind, PropSpec, safe_door},
+    level::{Ajar, Door, LevelData, LevelSystems, Lock, PropKind, PropSpec, safe_door},
     player::{Facing, Lamp, PlayerId, PlayerTuning, Vitals},
-    save::{Passage, PendingRestore},
+    save::PendingRestore,
 };
 
-mod outdoors;
-
 use crate::{
-    audio::Acoustics,
     camera::{CameraSystems, ShoulderCamera},
     dev::LaunchOptions,
     input::LocalPlayer,
@@ -35,10 +32,7 @@ impl Plugin for ClientLevelPlugin {
         app.add_systems(
             OnEnter(AppState::InGame),
             (
-                start_player.run_if(
-                    not(resource_exists::<PendingRestore>)
-                        .and_then(not(resource_exists::<Passage>)),
-                ),
+                start_player.run_if(not(resource_exists::<PendingRestore>)),
                 build_scenery,
             )
                 .after(LevelSystems::Populate)
@@ -48,21 +42,8 @@ impl Plugin for ClientLevelPlugin {
             Update,
             (
                 adopt_player,
-                (
-                    dress_doors,
-                    dress_pickups,
-                    dress_furniture,
-                    outdoors::dress_blocks,
-                ),
-                (
-                    swing_doors,
-                    flicker,
-                    choose_shadows,
-                    float_pickups,
-                    open_containers,
-                    outdoors::swap_wrecks,
-                    outdoors::waver,
-                ),
+                (dress_doors, dress_pickups),
+                (swing_doors, flicker, choose_shadows),
             )
                 .chain()
                 .run_if(in_state(AppState::InGame)),
@@ -228,17 +209,7 @@ fn flicker(time: Res<Time>, mut lamps: Query<(&Flicker, &mut PointLight)>) {
 /// Hauteur de l'étage au-dessus de la rue.
 const STREET_DEPTH: f32 = 14.0;
 
-fn build_scenery(
-    mut commands: Commands,
-    level: Res<LevelData>,
-    mut kit: InkKit,
-    mut acoustics: ResMut<Acoustics>,
-) {
-    *acoustics = if level.roof {
-        Acoustics::Indoor
-    } else {
-        Acoustics::Outdoor
-    };
+fn build_scenery(mut commands: Commands, level: Res<LevelData>, mut kit: InkKit) {
     let Some(moon) = kit.style().map(|style| style.moon.direction()) else {
         error!("style absent");
         return;
@@ -271,9 +242,6 @@ fn build_scenery(
     let (middle, extent) = (level.bounds.center(), level.bounds.1 - level.bounds.0);
     let slab = Vec3::new(extent.x + 0.4, 0.2, extent.y + 0.4);
     for (y, ink) in [(-0.1, floor), (level.height + 0.1, ceiling)] {
-        if !level.roof {
-            break;
-        }
         let at = Vec3::new(middle.x, y, middle.y);
         block(at, slab, 0.0, &ink);
     }
@@ -315,11 +283,6 @@ fn build_scenery(
     }
     for prop in &level.props {
         add_prop(&mut batch, &mut kit, prop);
-    }
-    if !level.roof {
-        outdoors::build(&mut commands, &mut kit, &mut batch, &level);
-        batch.spawn(&mut commands, &mut kit);
-        return;
     }
     // Les boîtes suivantes partent dans le même lot.
     let mut block = |at: Vec3, size: Vec3, yaw: f32, ink: &_| {
@@ -511,7 +474,11 @@ fn add_prop(batch: &mut InkBatch, kit: &mut InkKit, prop: &PropSpec) {
 
 /// Battant d'une porte, articulé sur un côté.
 #[derive(Component)]
-struct Leaf(Entity);
+struct Leaf {
+    door: Entity,
+    /// Ouverture affichée : la simulation avance à 60 Hz, on la lisse.
+    shown: f32,
+}
 
 /// Voyant de la serrure : clair quand elle est libre.
 #[derive(Component)]
@@ -551,12 +518,19 @@ fn dress_doors(
                         NotShadowCaster,
                         kit.cube(Vec3::new(0.07, 0.07, 0.03)),
                         dark.clone(),
-                        Transform::from_xyz(door.width / 2.0 + 0.19, 1.25, side * 0.12),
+                        // Du côté de la poignée : ouvert, le battant couvre l'autre.
+                        Transform::from_xyz(
+                            -door.hinge * (door.width / 2.0 + 0.19),
+                            1.25,
+                            side * 0.12,
+                        ),
                     ));
                 }
                 frame.spawn_under(parent, &mut kit);
                 let mut leaf = InkBatch::default();
-                let middle = width / 2.0;
+                // Du gond vers la poignée.
+                let side = -door.hinge;
+                let middle = side * width / 2.0;
                 for (size, at, ink) in [
                     (
                         Vec3::new(width, HEIGHT, 0.06),
@@ -565,7 +539,7 @@ fn dress_doors(
                     ),
                     (
                         Vec3::new(0.2, 0.62, 0.075),
-                        Vec3::new(width * 0.76, 1.6, 0.0),
+                        Vec3::new(side * width * 0.76, 1.6, 0.0),
                         &glass,
                     ),
                     (
@@ -575,7 +549,7 @@ fn dress_doors(
                     ),
                     (
                         Vec3::new(0.14, 0.04, 0.16),
-                        Vec3::new(width - 0.12, 1.04, 0.0),
+                        Vec3::new(side * (width - 0.12), 1.04, 0.0),
                         &dark,
                     ),
                 ] {
@@ -583,8 +557,11 @@ fn dress_doors(
                 }
                 parent
                     .spawn((
-                        Leaf(entity),
-                        Transform::from_xyz(-width / 2.0, 0.0, 0.0),
+                        Leaf {
+                            door: entity,
+                            shown: 0.0,
+                        },
+                        Transform::from_xyz(door.hinge * width / 2.0, 0.0, 0.0),
                         Visibility::default(),
                     ))
                     .with_children(|hinge| leaf.spawn_under(hinge, &mut kit));
@@ -592,27 +569,38 @@ fn dress_doors(
     }
 }
 
+/// Écart entre le battant ouvert et le milieu du mur : de quoi loger son épaisseur et la poignée.
+const FOLDED: f32 = 0.2;
+
 fn swing_doors(
     time: Res<Time>,
-    doors: Query<&Door>,
+    doors: Query<(&Door, &Ajar)>,
     mut kit: InkKit,
-    mut leaves: Query<(&Leaf, &mut Transform)>,
+    mut leaves: Query<(&mut Leaf, &mut Transform)>,
     mut lights: Query<(&LockLight, &mut MeshMaterial3d<crate::render::InkMaterial>)>,
 ) {
-    for (leaf, mut transform) in &mut leaves {
-        let Ok(door) = doors.get(leaf.0) else {
+    for (mut leaf, mut transform) in &mut leaves {
+        let Ok((door, ajar)) = doors.get(leaf.door) else {
             continue;
         };
-        let angle = if door.open { -door.swing * 1.5 } else { 0.0 };
-        let goal = Quat::from_rotation_y(angle);
-        if transform.rotation.angle_between(goal) > 0.001 {
-            transform
-                .rotation
-                .smooth_nudge(&goal, 7.0, time.delta_secs());
+        if (leaf.shown - ajar.0).abs() < 1e-4 && leaf.shown != 0.0 {
+            continue;
         }
+        leaf.shown.smooth_nudge(&ajar.0, 22.0, time.delta_secs());
+        let share = leaf.shown * leaf.shown * (3.0 - 2.0 * leaf.shown);
+        // Un demi-tour complet le range à plat contre le mur, du côté où on l'a poussé.
+        let goal = Transform::from_xyz(
+            transform.translation.x,
+            0.0,
+            door.swing * FOLDED * (share * 4.0).min(1.0),
+        )
+        .with_rotation(Quat::from_rotation_y(door.swing * door.hinge * share * PI));
+        transform.set_if_neq(goal);
     }
     for (light, mut material) in &mut lights {
-        let free = doors.get(light.0).is_ok_and(|door| door.lock == Lock::Free);
+        let free = doors
+            .get(light.0)
+            .is_ok_and(|(door, _)| door.lock == Lock::Free);
         material.set_if_neq(if free {
             kit.ink(0.5, 1.2)
         } else {
@@ -621,173 +609,130 @@ fn swing_doors(
     }
 }
 
-/// Repère flottant au-dessus d'un objet, pour le voir sans éclairage.
-#[derive(Component)]
-struct Beacon;
-
+/// Les objets sont des aplats du ton clair, sans hachures ni ombre, même dans le noir : rien
+/// d'autre n'a cet aspect dans le décor, on les repère d'un coup d'œil. Quelques pièces d'encre
+/// les font reconnaître de près.
 fn dress_pickups(
     mut commands: Commands,
     mut kit: InkKit,
     pickups: Query<(Entity, &Pickup), Added<Pickup>>,
 ) {
     for (entity, pickup) in &pickups {
-        let v = Vec3::new;
-        let parts: &[(Vec3, Vec3, f32)] = match pickup.0.item {
-            ItemKind::PistolAmmo => &[
-                (v(0.0, 0.045, 0.0), v(0.15, 0.09, 0.1), 1.9),
-                (v(0.0, 0.05, 0.0), v(0.155, 0.03, 0.105), 0.2),
-            ],
-            ItemKind::Shells => &[
-                (v(0.0, 0.06, 0.0), v(0.13, 0.12, 0.13), 0.7),
-                (v(0.0, 0.122, 0.0), v(0.1, 0.02, 0.1), 2.0),
-            ],
-            ItemKind::Bandage => &[
-                (v(0.0, 0.05, 0.0), v(0.13, 0.1, 0.1), 2.2),
-                (v(0.0, 0.05, 0.0), v(0.03, 0.105, 0.105), 0.5),
-            ],
-            ItemKind::MedKit => &[
-                (v(0.0, 0.1, 0.0), v(0.34, 0.2, 0.15), 2.0),
-                (v(0.0, 0.1, 0.0), v(0.05, 0.13, 0.16), 0.2),
-                (v(0.0, 0.1, 0.0), v(0.13, 0.05, 0.161), 0.2),
-                (v(0.0, 0.22, 0.0), v(0.12, 0.04, 0.03), 0.3),
-            ],
-            ItemKind::PharmacyKey
-            | ItemKind::StairsBadge
-            | ItemKind::StationKey
-            | ItemKind::MetroKey => &[
-                (v(0.0, 0.012, 0.0), v(0.1, 0.02, 0.15), 2.3),
-                (v(0.0, 0.02, -0.03), v(0.06, 0.012, 0.04), 0.2),
-            ],
-            ItemKind::Satchel => &[
-                (v(0.0, 0.14, 0.0), v(0.38, 0.28, 0.14), 0.6),
-                (v(0.0, 0.2, 0.0), v(0.39, 0.12, 0.16), 1.3),
-            ],
-            ItemKind::Shotgun => &[
-                (v(0.1, 0.04, 0.0), v(0.62, 0.045, 0.05), 0.35),
-                (v(-0.32, 0.03, 0.01), v(0.28, 0.1, 0.05), 1.0),
-                (v(0.12, 0.02, 0.0), v(0.2, 0.05, 0.065), 1.0),
-            ],
-            ItemKind::Pistol => &[(v(0.0, 0.02, 0.0), v(0.22, 0.035, 0.05), 1.4)],
+        let (light, ink) = (kit.ink(1.0, 2.0), kit.ink(0.0, 0.0));
+        let mut batch = InkBatch::default();
+        let mut add = |ink: &_, mesh: Mesh, at: Transform| {
+            let turn = Transform::from_rotation(Quat::from_rotation_y(0.5));
+            batch.add_mesh(ink, mesh, turn * at);
         };
-        let beacon = Mesh3d(kit.meshes.add(Cone::new(0.07, 0.15).mesh().resolution(4)));
+        for (pale, shape, at) in pickup_shapes(pickup.0.item) {
+            add(if pale { &light } else { &ink }, shape, at);
+        }
         commands
             .entity(entity)
             .insert(Visibility::default())
-            .with_children(|parent| {
-                let mut batch = InkBatch::default();
-                for (at, size, brightness) in parts {
-                    batch.add(
-                        &kit.ink(*brightness, 0.12),
-                        *size,
-                        Transform::from_translation(*at).with_rotation(Quat::from_rotation_y(0.4)),
-                    );
-                }
-                batch.spawn_under(parent, &mut kit);
-                parent.spawn((
-                    Beacon,
-                    NotShadowCaster,
-                    beacon,
-                    // Assez de lueur pour un aplat du ton clair, sans hachures, même dans le noir.
-                    kit.ink(1.0, 2.0),
-                    Transform::default().with_rotation(Quat::from_rotation_x(PI)),
-                ));
-            });
+            .with_children(|parent| batch.spawn_under(parent, &mut kit));
     }
 }
 
-fn float_pickups(time: Res<Time>, mut beacons: Query<&mut Transform, With<Beacon>>) {
-    let t = time.elapsed_secs();
-    for mut transform in &mut beacons {
-        transform.translation.y = 0.5 + 0.04 * (t * 2.2).sin();
-        transform.rotation = Quat::from_rotation_y(t * 1.2) * Quat::from_rotation_x(PI);
-    }
-}
-
-#[derive(Component)]
-struct Drawer(Entity);
-
-/// Pièces : centre, dimensions, clarté, lueur.
-fn build(
-    commands: &mut Commands,
-    kit: &mut InkKit,
-    entity: Entity,
-    parts: &[(Vec3, Vec3, f32, f32)],
-) {
-    commands
-        .entity(entity)
-        .insert(Visibility::default())
-        .with_children(|parent| {
-            let mut batch = InkBatch::default();
-            for (at, size, brightness, glow) in parts {
-                let ink = kit.ink(*brightness, *glow);
-                batch.add(&ink, *size, Transform::from_translation(*at));
-            }
-            batch.spawn_under(parent, kit);
-        });
-}
-
-fn dress_furniture(
-    mut commands: Commands,
-    mut kit: InkKit,
-    containers: Query<Entity, Added<Container>>,
-) {
+/// Pièces d'un objet posé, un peu plus grand que nature : vrai pour le ton clair, forme, place.
+fn pickup_shapes(item: ItemKind) -> Vec<(bool, Mesh, Transform)> {
     let v = Vec3::new;
-    for entity in &containers {
-        let s = Container::SIZE;
-        build(
-            &mut commands,
-            &mut kit,
-            entity,
-            &[
-                (v(0.0, s.y / 2.0, 0.0), s, 0.65, 0.0),
-                (v(0.0, s.y, 0.0), v(s.x + 0.04, 0.05, s.z + 0.04), 1.2, 0.0),
-                (v(0.0, 0.3, -s.z / 2.0), v(s.x - 0.08, 0.34, 0.03), 1.1, 0.0),
-                (v(0.0, 0.3, -s.z / 2.0 - 0.03), v(0.2, 0.03, 0.03), 0.2, 0.0),
-                // Logement du tiroir, caché par sa façade tant qu'il est fermé.
-                (v(0.0, 0.72, -s.z / 2.0), v(s.x - 0.1, 0.28, 0.01), 0.1, 0.0),
-            ],
-        );
-        let (pale, dark) = (kit.ink(1.3, 0.0), kit.ink(0.2, 0.0));
-        // Caisse derrière la façade. Fermée, elle disparaît dans le corps du meuble.
-        let side = s.x / 2.0 - 0.07;
-        let wood = kit.ink(0.8, 0.0);
-        let mut drawer = InkBatch::default();
-        for (at, size, ink) in [
-            (Vec3::ZERO, v(s.x - 0.08, 0.3, 0.03), &pale),
-            (v(0.0, 0.0, -0.03), v(0.2, 0.03, 0.03), &dark),
-            (v(0.0, -0.11, 0.15), v(s.x - 0.12, 0.02, 0.3), &wood),
-            (v(-side, -0.02, 0.15), v(0.02, 0.2, 0.3), &wood),
-            (v(side, -0.02, 0.15), v(0.02, 0.2, 0.3), &wood),
-        ] {
-            drawer.add(ink, size, Transform::from_translation(at));
+    let at = |x, y, z| Transform::from_xyz(x, y, z);
+    let cube = |size: Vec3| Cuboid::from_size(size).mesh().build();
+    let rod =
+        |radius: f32, length: f32| Cylinder::new(radius, length).mesh().resolution(14).build();
+    // Couché le long de X.
+    let lying = |x, y, z| at(x, y, z).with_rotation(Quat::from_rotation_z(PI / 2.0));
+    match item {
+        ItemKind::PistolAmmo => {
+            // Boîte ouverte, balles dressées.
+            let mut parts = vec![
+                (true, cube(v(0.2, 0.09, 0.13)), at(0.0, 0.045, 0.0)),
+                (false, cube(v(0.205, 0.022, 0.135)), at(0.0, 0.045, 0.0)),
+                (false, cube(v(0.18, 0.004, 0.11)), at(0.0, 0.091, 0.0)),
+            ];
+            for row in 0..2 {
+                for column in 0..4 {
+                    let (x, z) = (column as f32 * 0.044 - 0.066, row as f32 * 0.05 - 0.025);
+                    parts.push((true, rod(0.015, 0.04), at(x, 0.11, z)));
+                    let tip = Cone::new(0.014, 0.024).mesh().resolution(10).build();
+                    parts.push((true, tip, at(x, 0.142, z)));
+                }
+            }
+            parts
         }
-        commands.entity(entity).with_children(|parent| {
-            parent
-                .spawn((
-                    Drawer(entity),
-                    Transform::from_xyz(0.0, 0.72, -s.z / 2.0),
-                    Visibility::default(),
-                ))
-                .with_children(|parent| drawer.spawn_under(parent, &mut kit));
-        });
-    }
-}
-
-/// Un tiroir resté ouvert signale un meuble déjà fouillé.
-fn open_containers(
-    time: Res<Time>,
-    containers: Query<&Container>,
-    mut drawers: Query<(&Drawer, &mut Transform)>,
-) {
-    for (drawer, mut transform) in &mut drawers {
-        let open = containers.get(drawer.0).is_ok_and(|c| c.opened);
-        let goal = -Container::SIZE.z / 2.0 - if open { 0.24 } else { 0.0 };
-        // Écrire dans `Transform` renvoie le meuble à la carte graphique : seulement s'il bouge.
-        if (transform.translation.z - goal).abs() > 0.0005 {
-            transform
-                .translation
-                .z
-                .smooth_nudge(&goal, 9.0, time.delta_secs());
+        ItemKind::Shells => {
+            let mut parts = Vec::new();
+            // Trois cartouches debout, une couchée.
+            for (x, z) in [(-0.06, 0.0), (0.0, 0.045), (0.055, -0.01)] {
+                parts.push((false, rod(0.027, 0.035), at(x, 0.0175, z)));
+                parts.push((true, rod(0.025, 0.105), at(x, 0.085, z)));
+            }
+            parts.push((false, rod(0.027, 0.035), lying(-0.05, 0.027, 0.11)));
+            parts.push((true, rod(0.025, 0.105), lying(0.02, 0.027, 0.11)));
+            parts
         }
+        ItemKind::Bandage => vec![
+            // Rouleau couché, bande qui se défait.
+            (true, rod(0.065, 0.12), lying(0.0, 0.065, 0.0)),
+            (false, rod(0.022, 0.126), lying(0.0, 0.065, 0.0)),
+            (true, cube(v(0.12, 0.008, 0.14)), at(0.0, 0.005, 0.07)),
+        ],
+        ItemKind::MedKit => vec![
+            (true, cube(v(0.36, 0.22, 0.14)), at(0.0, 0.11, 0.0)),
+            (false, cube(v(0.05, 0.14, 0.15)), at(0.0, 0.11, 0.0)),
+            (false, cube(v(0.14, 0.05, 0.15)), at(0.0, 0.11, 0.0)),
+            (false, cube(v(0.02, 0.05, 0.03)), at(-0.06, 0.24, 0.0)),
+            (false, cube(v(0.02, 0.05, 0.03)), at(0.06, 0.24, 0.0)),
+            (false, cube(v(0.14, 0.02, 0.03)), at(0.0, 0.265, 0.0)),
+        ],
+        // Clé et badge se dressent sur un socle : à plat sur une table, on ne les voyait pas.
+        ItemKind::PharmacyKey => {
+            let ring = Torus::new(0.03, 0.058).mesh().build();
+            let upright = Quat::from_rotation_x(PI / 2.0);
+            vec![
+                (false, cube(v(0.11, 0.02, 0.07)), at(0.0, 0.01, 0.0)),
+                (true, ring, at(0.0, 0.235, 0.0).with_rotation(upright)),
+                (true, cube(v(0.028, 0.17, 0.026)), at(0.0, 0.105, 0.0)),
+                (true, cube(v(0.05, 0.026, 0.026)), at(0.036, 0.045, 0.0)),
+                (true, cube(v(0.038, 0.026, 0.026)), at(0.03, 0.09, 0.0)),
+            ]
+        }
+        ItemKind::StairsBadge => vec![
+            (false, cube(v(0.13, 0.02, 0.07)), at(0.0, 0.01, 0.0)),
+            (true, cube(v(0.15, 0.22, 0.014)), at(0.0, 0.13, 0.0)),
+            (false, cube(v(0.06, 0.075, 0.018)), at(-0.03, 0.165, 0.0)),
+            (false, cube(v(0.152, 0.026, 0.018)), at(0.0, 0.06, 0.0)),
+            (false, cube(v(0.045, 0.01, 0.018)), at(0.04, 0.18, 0.0)),
+            (false, cube(v(0.045, 0.01, 0.018)), at(0.04, 0.155, 0.0)),
+        ],
+        ItemKind::Satchel => vec![
+            (true, cube(v(0.38, 0.26, 0.15)), at(0.0, 0.13, 0.0)),
+            (false, cube(v(0.39, 0.012, 0.16)), at(0.0, 0.14, 0.0)),
+            (false, cube(v(0.05, 0.1, 0.165)), at(-0.1, 0.14, 0.0)),
+            (false, cube(v(0.05, 0.1, 0.165)), at(0.1, 0.14, 0.0)),
+            (false, cube(v(0.2, 0.025, 0.03)), at(0.0, 0.28, 0.0)),
+        ],
+        ItemKind::Shotgun => vec![
+            (true, rod(0.018, 0.56), lying(0.22, 0.045, -0.018)),
+            (true, rod(0.016, 0.44), lying(0.16, 0.045, 0.018)),
+            (false, rod(0.03, 0.17), lying(0.2, 0.045, 0.018)),
+            (true, cube(v(0.24, 0.045, 0.075)), at(-0.16, 0.04, 0.0)),
+            (
+                true,
+                cube(v(0.28, 0.04, 0.085)),
+                at(-0.4, 0.035, 0.035).with_rotation(Quat::from_rotation_y(0.2)),
+            ),
+            (false, cube(v(0.025, 0.045, 0.1)), at(-0.545, 0.035, 0.065)),
+        ],
+        ItemKind::Pistol => vec![
+            (true, cube(v(0.24, 0.032, 0.04)), at(0.0, 0.02, -0.03)),
+            (
+                true,
+                cube(v(0.05, 0.03, 0.13)),
+                at(-0.09, 0.02, 0.04).with_rotation(Quat::from_rotation_y(0.2)),
+            ),
+            (false, cube(v(0.04, 0.034, 0.03)), at(-0.03, 0.02, 0.005)),
+        ],
     }
 }

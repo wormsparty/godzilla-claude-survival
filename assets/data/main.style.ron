@@ -1,20 +1,11 @@
 // Direction artistique : toutes les valeurs réglables du rendu encré.
 (
-    survival: (
+    palette: (
         ink: "#0B0F12",
         shade: "#1D3A43",
         ambience: "#3F6B73",
         light: "#E9E4CF",
     ),
-    monster: (
-        ink: "#120805",
-        shade: "#6E1F14",
-        ambience: "#FF4A1C",
-        light: "#FFF1C9",
-    ),
-    // Bascule vers la palette du monstre, puis retour, en secondes.
-    blend_in_seconds: 0.5,
-    blend_out_seconds: 8.0,
     tones: (
         // Luminosités qui séparent encre / ombre / ambiance / lumière.
         bands: (0.16, 0.42, 0.80),

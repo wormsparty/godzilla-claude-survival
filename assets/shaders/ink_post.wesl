@@ -2,8 +2,7 @@
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 struct InkPost {
-    survival: array<vec4<f32>, 4>,
-    monster: array<vec4<f32>, 4>,
+    palette: array<vec4<f32>, 4>,
     camera_right: vec4<f32>,
     camera_up: vec4<f32>,
     camera_forward: vec4<f32>,
@@ -11,7 +10,6 @@ struct InkPost {
     moon: vec4<f32>,
     fog: vec4<f32>,
     outline: vec4<f32>,
-    stain: vec4<f32>,
     finish: vec4<f32>,
 }
 
@@ -152,11 +150,10 @@ fn find_edge(center: Surface, pixel: vec2<f32>, size: vec2<f32>) -> Edge {
     return edge;
 }
 
-fn palette(tone: f32, monster: bool) -> vec3<f32> {
+fn colored(tone: f32) -> vec3<f32> {
     let t = clamp(tone, 0.0, 2.9999);
     let i = u32(t);
-    if monster { return mix(post.monster[i], post.monster[i + 1u], fract(t)).rgb; }
-    return mix(post.survival[i], post.survival[i + 1u], fract(t)).rgb;
+    return mix(post.palette[i], post.palette[i + 1u], fract(t)).rgb;
 }
 
 @fragment
@@ -182,20 +179,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         tone = mix(tone, AMBIENCE, layer);
     }
 
-    let aspect = vec2(size.x / size.y, 1.0);
-    let uv = pixel / size;
-    var color: vec3<f32>;
-    // Le bruit retire au plus 0.22 à la distance : en deçà, la tache n'a atteint aucun pixel.
-    if post.stain.z + post.stain.w <= -0.22 {
-        color = palette(tone, false);
-    } else {
-        let spread = distance(uv * aspect, post.stain.xy * aspect)
-            + (noise2(uv * aspect * 5.0) - 0.5) * 0.34
-            + (noise2(uv * aspect * 21.0) - 0.5) * 0.10;
-        let stain = smoothstep(post.stain.z + post.stain.w, post.stain.z - post.stain.w, spread);
-        color = mix(palette(tone, false), palette(tone, true), stain);
-    }
-
+    var color = colored(tone);
     let grain = hash2(floor(pixel)) - 0.5 + (noise2(pixel * vec2(0.09, 0.35)) - 0.5);
     color *= 1.0 + grain * post.finish.x;
     return vec4(color, 1.0);

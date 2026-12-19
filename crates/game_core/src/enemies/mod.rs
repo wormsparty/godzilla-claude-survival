@@ -1,5 +1,7 @@
 //! Ennemis ordinaires : perception, états, déplacement, attaques, blessures.
 
+pub mod anatomy;
+
 use avian3d::prelude::*;
 use bevy::{platform::collections::HashMap, prelude::*};
 use rand::Rng;
@@ -12,36 +14,47 @@ use crate::{
     data::RonAssetPlugin,
     interaction::{Interacted, Outcome},
     level::{Door, EnemySpot, GameLayer, LevelData, Reinforcements, enemy_id, safe_door},
-    monster::{MonsterPhase, MonsterPhaseChanged},
     navigation::{self, Navigation},
     player::{Dodge, Facing, Lamp, Momentum, PlayerId, PlayerSystems, PlayerTuning, Vitals},
     rng::GameRng,
 };
 
+use anatomy::BodySpec;
+pub use anatomy::{Anatomies, Anatomy, Posture, Targets, Zone};
+
 pub struct EnemiesPlugin;
 
 impl Plugin for EnemiesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(RonAssetPlugin::<EnemyCatalog>::new("enemies.ron"))
-            .add_message::<Noise>()
-            .add_message::<EnemyAlerted>()
-            .add_message::<EnemyAttacked>()
-            .add_message::<EnemyStunned>()
-            .add_message::<EnemyRose>()
-            .add_message::<DoorStruck>()
-            .add_systems(
-                FixedUpdate,
-                (
-                    equip, take_hits, scatter, perceive, decide, advance, reinforce,
-                )
-                    .chain()
-                    .after(PlayerSystems::Act)
-                    .before(PlayerSystems::Move)
-                    .run_if(resource_exists::<EnemyCatalog>)
-                    .run_if(resource_exists::<PlayerTuning>)
-                    .run_if(resource_exists::<LevelData>)
-                    .run_if(resource_exists::<Navigation>),
-            );
+        app.add_plugins((
+            RonAssetPlugin::<EnemyCatalog>::new("enemies.ron"),
+            RonAssetPlugin::<Anatomy>::new("anatomy.ron"),
+        ))
+        .add_message::<Noise>()
+        .add_message::<EnemyAlerted>()
+        .add_message::<EnemyAttacked>()
+        .add_message::<EnemyStunned>()
+        .add_message::<EnemyRose>()
+        .add_message::<DoorStruck>()
+        .add_systems(
+            FixedUpdate,
+            (
+                equip,
+                take_hits,
+                perceive,
+                decide,
+                advance,
+                anatomy::pose,
+                reinforce,
+            )
+                .chain()
+                .after(PlayerSystems::Act)
+                .before(PlayerSystems::Move)
+                .run_if(resource_exists::<EnemyCatalog>)
+                .run_if(resource_exists::<PlayerTuning>)
+                .run_if(resource_exists::<LevelData>)
+                .run_if(resource_exists::<Navigation>),
+        );
     }
 }
 
@@ -76,8 +89,6 @@ pub struct EnemySpec {
     pub height: f32,
     pub wander_speed: f32,
     pub chase_speed: f32,
-    /// Vitesse quand le monstre approche.
-    pub flee_speed: f32,
     /// Vitesse une fois les jambes brisées.
     pub crippled_speed: f32,
     pub turn_speed: f32,
@@ -91,6 +102,7 @@ pub struct EnemySpec {
     /// Dégâts aux jambes qui le mettent à ramper. Absent : pas de jambes à viser.
     pub leg_health: Option<f32>,
     pub zones: ZoneSpec,
+    pub body: BodySpec,
     pub rise: RiseSpec,
     pub climbs: bool,
 }
@@ -111,6 +123,20 @@ impl AttackSpec {
     pub fn total(&self) -> f32 {
         self.windup + self.lunge_seconds + self.recovery
     }
+
+    /// Avancement de l'animation, de 0 à 1 : l'annonce, le coup et le retour y occupent d'autres
+    /// parts que dans les règles.
+    fn progress(&self, elapsed: f32, (windup, strike): (f32, f32)) -> f32 {
+        let share = |from: f32, seconds: f32| ((elapsed - from) / seconds).clamp(0.0, 1.0);
+        let landed = self.windup + self.lunge_seconds;
+        if elapsed < self.windup {
+            windup * share(0.0, self.windup)
+        } else if elapsed < landed {
+            windup.lerp(strike, share(self.windup, self.lunge_seconds))
+        } else {
+            strike.lerp(1.0, share(landed, self.recovery))
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -120,26 +146,38 @@ pub struct StaggerSpec {
     pub seconds: f32,
 }
 
-/// Hauteurs des zones au-dessus des pieds, puis multiplicateurs de dégâts.
+/// Multiplicateurs de dégâts. Le tronc sert de référence.
 #[derive(Clone, Debug, Deserialize)]
 pub struct ZoneSpec {
-    pub head_above: f32,
-    pub head_damage: f32,
-    pub legs_below: f32,
-    pub legs_damage: f32,
+    pub head: f32,
+    pub arms: f32,
+    pub legs: f32,
+}
+
+impl ZoneSpec {
+    pub fn factor(&self, zone: Option<Zone>) -> f32 {
+        match zone {
+            Some(Zone::Head) => self.head,
+            Some(Zone::Arm) => self.arms,
+            Some(Zone::Leg) => self.legs,
+            Some(Zone::Torso) | None => 1.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct RiseSpec {
     pub chance: f32,
     pub seconds: f32,
+    /// Temps pour se remettre debout.
+    pub stand_seconds: f32,
     pub health: f32,
     /// Santé tant qu'il est à terre : de quoi l'achever d'une balle.
     pub downed_health: f32,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[require(Brain, Facing, Route, Climb, Body)]
+#[require(Brain, Facing, Route, Climb, Body, Posture)]
 pub struct Enemy(pub EnemyKind);
 
 /// Indice dans `LevelData::enemies`, pour la sauvegarde.
@@ -166,14 +204,14 @@ pub enum EnemyState {
     Stunned {
         left: f32,
     },
-    /// Le monstre arrive : il court se terrer, sans plus penser à personne.
-    Flee {
-        to: Vec2,
-    },
     /// À terre. `rises` a été tiré au sort à la chute.
     Down {
         left: f32,
         rises: bool,
+    },
+    /// Se remet debout.
+    Rise {
+        left: f32,
     },
     Dead,
 }
@@ -330,7 +368,6 @@ fn take_hits(
         Entity,
         &NetId,
         &Enemy,
-        &Position,
         &mut Health,
         &mut Brain,
         &mut Body,
@@ -341,7 +378,7 @@ fn take_hits(
     mut stunned: MessageWriter<EnemyStunned>,
 ) {
     for hit in damage.read() {
-        let Some((entity, id, enemy, position, mut health, mut brain, mut body, mut climb)) =
+        let Some((entity, id, enemy, mut health, mut brain, mut body, mut climb)) =
             enemies.iter_mut().find(|enemy| *enemy.1 == hit.target)
         else {
             continue;
@@ -352,13 +389,8 @@ fn take_hits(
         if brain.state == EnemyState::Dead {
             continue;
         }
-        let standing = Enemy::is_alive(&brain.state) && !body.crippled && climb.0 < 0.5;
-        let height = hit.point.y - position.0.y;
-        let mut amount = hit.amount;
-        if standing && height > spec.zones.head_above {
-            amount *= spec.zones.head_damage;
-        } else if standing && height < spec.zones.legs_below {
-            amount *= spec.zones.legs_damage;
+        let amount = hit.amount * spec.zones.factor(hit.zone);
+        if hit.zone == Some(Zone::Leg) && Enemy::is_alive(&brain.state) {
             body.leg_damage += hit.amount;
         }
         health.current = (health.current - amount).max(0.0);
@@ -412,52 +444,13 @@ fn take_hits(
             stunned.write(EnemyStunned { enemy: *id });
         } else if !matches!(
             brain.state,
-            EnemyState::Attack { .. } | EnemyState::Flee { .. }
+            EnemyState::Attack { .. } | EnemyState::Rise { .. }
         ) && let Some((_, shooter)) = shooter
         {
             brain.state = EnemyState::Chase {
                 to: shooter.0,
                 lost: 0.0,
             };
-        }
-    }
-}
-
-/// Dès le présage, les ennemis ordinaires fuient vers un trou loin des joueurs.
-fn scatter(
-    level: Res<LevelData>,
-    navigation: Res<Navigation>,
-    players: Query<&Position, (With<PlayerId>, Without<Enemy>)>,
-    mut changes: MessageReader<MonsterPhaseChanged>,
-    mut enemies: Query<(&Position, &mut Brain), With<Enemy>>,
-) {
-    let warned = changes
-        .read()
-        .any(|change| !matches!(change.to, MonsterPhase::Dormant | MonsterPhase::Retreat));
-    if !warned {
-        return;
-    }
-    for (position, mut brain) in &mut enemies {
-        if !Enemy::is_alive(&brain.state) || matches!(brain.state, EnemyState::Flee { .. }) {
-            continue;
-        }
-        let here = position.0.xz();
-        // Un trou voisin, sauf s'il faut passer tout près d'un joueur.
-        let cost = |burrow: &Vec2| {
-            let nearest = players
-                .iter()
-                .map(|player| player.0.xz().distance(*burrow))
-                .fold(f32::MAX, f32::min);
-            here.distance(*burrow) + if nearest < 8.0 { 30.0 } else { 0.0 }
-        };
-        let burrow = level
-            .burrows
-            .iter()
-            .filter(|burrow| navigation::path(&navigation.pusher, here, **burrow).is_some())
-            .min_by(|a, b| cost(a).total_cmp(&cost(b)));
-        if let Some(to) = burrow {
-            brain.state = EnemyState::Flee { to: *to };
-            brain.target = None;
         }
     }
 }
@@ -665,11 +658,6 @@ fn decide(
         let chest = position.0 + Vec3::Y * 0.5;
         match &mut brain.state {
             EnemyState::Idle | EnemyState::Dead => {}
-            EnemyState::Flee { to } => {
-                if position.0.xz().distance(*to) < 0.5 {
-                    commands.entity(entity).despawn();
-                }
-            }
             EnemyState::Investigate { to, left } => {
                 if position.0.xz().distance(to.xz()) < 1.0 {
                     *left -= dt;
@@ -739,7 +727,7 @@ fn decide(
                     };
                 }
             }
-            EnemyState::Stunned { left } => {
+            EnemyState::Stunned { left } | EnemyState::Rise { left } => {
                 *left -= dt;
                 if *left <= 0.0 {
                     brain.state = match target {
@@ -760,7 +748,9 @@ fn decide(
                     body.risen = true;
                     body.shaken = 0.0;
                     health.current = spec.rise.health;
-                    brain.state = EnemyState::Stunned { left: 1.2 };
+                    brain.state = EnemyState::Rise {
+                        left: spec.rise.stand_seconds,
+                    };
                     commands.entity(entity).insert((
                         standing_body(spec, 0.0),
                         CollisionLayers::new(GameLayer::Hostile, GameLayer::Player),
@@ -825,7 +815,6 @@ fn advance(
         let (goal, speed) = match brain.state {
             EnemyState::Investigate { to, .. } => (Some(to.xz()), spec.wander_speed),
             EnemyState::Chase { to, .. } => (Some(to.xz()), spec.chase_speed),
-            EnemyState::Flee { to } => (Some(to), spec.flee_speed),
             _ => (None, 0.0),
         };
         let speed = if body.crippled {

@@ -1,17 +1,15 @@
-//! Interagir : ramasser, fouiller, ouvrir, déverrouiller.
+//! Interagir : ramasser, ouvrir, déverrouiller.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AppState, NetId,
-    combat::Health,
+    NetId,
     enemies::{Enemy, Noise},
-    inventory::{Inventory, ItemCatalog, ItemKind, Stack, roll_loot},
+    inventory::{Inventory, ItemCatalog, ItemKind, Stack},
     level::{Door, GameLayer, Lock},
     player::{Dodge, PlayerId, PlayerIntent, PlayerSystems, PlayerTuning, Vitals},
-    rng::GameRng,
 };
 
 pub struct InteractionPlugin;
@@ -54,18 +52,6 @@ pub struct Interactable;
 #[require(Interactable)]
 pub struct Pickup(pub Stack);
 
-/// Meuble à fouiller, contenu tiré au sort à l'ouverture.
-#[derive(Component, Clone, Debug)]
-#[require(Interactable)]
-pub struct Container {
-    pub table: String,
-    pub opened: bool,
-}
-
-impl Container {
-    pub const SIZE: Vec3 = Vec3::new(0.7, 1.0, 0.5);
-}
-
 /// Objet que ce joueur toucherait en appuyant sur « interagir ».
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Focus(pub Option<Entity>);
@@ -75,7 +61,6 @@ pub enum Outcome {
     Took(Stack),
     /// Plus de place : l'objet, ou ce qu'il en reste, n'a pas bougé.
     Full(ItemKind),
-    Searched(Option<Stack>),
     DoorOpened,
     DoorClosed,
     Unlocked(ItemKind),
@@ -100,10 +85,7 @@ pub fn within_reach(feet: Vec3, at: Vec3, reach: f32) -> bool {
 fn find_focus(
     tuning: Res<PlayerTuning>,
     space: SpatialQuery,
-    targets: Query<
-        (Entity, &Transform, Option<&Container>, Option<&Door>),
-        (With<Interactable>, With<NetId>),
-    >,
+    targets: Query<(Entity, &Transform, Has<Door>), (With<Interactable>, With<NetId>)>,
     mut players: Query<(&PlayerIntent, &Position, &Vitals, &Dodge, &mut Focus)>,
 ) {
     let filter = SpatialQueryFilter::from_mask(GameLayer::World);
@@ -113,10 +95,7 @@ fn find_focus(
         let sight = intent.aim_direction.xz().normalize_or(Vec2::NEG_Y);
         let mut best: Option<(f32, Entity)> = None;
         if !vitals.is_dead() && !dodge.is_active() {
-            for (entity, transform, container, door) in &targets {
-                if container.is_some_and(|container| container.opened) {
-                    continue;
-                }
+            for (entity, transform, is_door) in &targets {
                 let offset = transform.translation - feet;
                 let distance = offset.xz().length();
                 if distance > tuning.reach || offset.y.abs() > 2.0 {
@@ -127,7 +106,7 @@ fn find_focus(
                 if facing < 0.35 && distance > 0.6 {
                     continue;
                 }
-                let height = if door.is_some() { 1.1 } else { 0.12 };
+                let height = if is_door { 1.1 } else { 0.12 };
                 let path = transform.translation + Vec3::Y * height - eye;
                 let blocked = Dir3::new_and_length(path).is_ok_and(|(direction, length)| {
                     let filter = filter.clone().with_excluded_entities([entity]);
@@ -148,23 +127,12 @@ fn find_focus(
 fn interact(
     mut commands: Commands,
     catalog: Res<ItemCatalog>,
-    state: Res<State<AppState>>,
-    mut ids: ResMut<NetIds>,
-    mut rng: ResMut<GameRng>,
     mut players: Query<
-        (
-            &PlayerId,
-            &PlayerIntent,
-            &Focus,
-            &Position,
-            &mut Inventory,
-            &Health,
-        ),
+        (&PlayerId, &PlayerIntent, &Focus, &Position, &mut Inventory),
         Without<Enemy>,
     >,
     ids_of: Query<(&NetId, &Transform)>,
     mut pickups: Query<&mut Pickup>,
-    mut containers: Query<&mut Container>,
     mut doors: Query<&mut Door>,
     bodies: Query<&Position, Or<(With<Enemy>, With<PlayerId>)>>,
     mut done: MessageWriter<Interacted>,
@@ -173,7 +141,7 @@ fn interact(
     let mut ordered: Vec<_> = players.iter_mut().collect();
     ordered.sort_by_key(|player| *player.0);
     let mut taken = Vec::new();
-    for (id, intent, focus, position, mut inventory, health) in ordered {
+    for (id, intent, focus, position, mut inventory) in ordered {
         let Some(target) = focus.0.filter(|t| intent.interact && !taken.contains(t)) else {
             continue;
         };
@@ -206,22 +174,6 @@ fn interact(
                     Some(rest) => Outcome::Full(rest.item),
                 }
             }
-        } else if let Ok(mut container) = containers.get_mut(target) {
-            container.opened = true;
-            let found = catalog
-                .loot
-                .get(&container.table)
-                .and_then(|table| roll_loot(table, &inventory, health, &catalog, &mut *rng));
-            if let Some(rest) = found.and_then(|stack| inventory.add(stack, &catalog)) {
-                // Sac plein : l'objet attend sur le meuble.
-                commands.spawn((
-                    Pickup(rest),
-                    ids.allocate(),
-                    Transform::from_translation(at + Vec3::Y * Container::SIZE.y),
-                    DespawnOnExit(*state.get()),
-                ));
-            }
-            Outcome::Searched(found)
         } else if let Ok(mut door) = doors.get_mut(target) {
             let blocked = bodies
                 .iter()

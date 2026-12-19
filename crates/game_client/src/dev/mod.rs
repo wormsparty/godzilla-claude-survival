@@ -8,15 +8,11 @@ use bevy::{
     prelude::*,
     render::diagnostic::RenderDiagnosticsPlugin,
 };
-use game_core::{
-    AppState,
-    monster::{MonsterPhase, RequestMonsterPhase},
-};
+use game_core::AppState;
 
-use crate::{platform, render::PaletteBlend};
+use crate::platform;
 
 mod autopilot;
-mod director;
 mod range;
 mod scenes;
 
@@ -30,14 +26,6 @@ pub struct LaunchOptions {
     pub screenshot: Option<PathBuf>,
     /// Mesure ce nombre d'images, affiche le résultat, puis quitte.
     pub bench: Option<u32>,
-    /// Phase du monstre forcée au démarrage.
-    pub phase: Option<MonsterPhase>,
-    /// Secondes entre deux passages automatiques à la phase suivante.
-    pub cycle: Option<f32>,
-    /// Fige le mélange de palettes.
-    pub blend: Option<f32>,
-    /// Avance accordée à l'horloge du directeur, en secondes.
-    pub skip: f32,
     /// Décale la caméra de la scène, pour comparer deux points de vue.
     pub camera_offset: Vec3,
     /// Actions tenues par le pilote automatique, voir `autopilot`.
@@ -63,7 +51,6 @@ impl Plugin for DevPlugin {
                 RenderDiagnosticsPlugin,
                 scenes::ScenesPlugin,
                 autopilot::AutopilotPlugin,
-                director::DirectorPanelPlugin,
             ))
             .add_systems(OnEnter(AppState::InGame), apply_launch_options)
             .add_systems(OnEnter(AppState::InGame), restart_count.run_if(run_once))
@@ -73,7 +60,7 @@ impl Plugin for DevPlugin {
                     (count_frames, automatic_capture)
                         .chain()
                         .run_if(not(in_state(AppState::Loading))),
-                    (shortcuts, cycle_phases, benchmark)
+                    (shortcuts, benchmark)
                         .after(count_frames)
                         .run_if(in_state(AppState::InGame)),
                 ),
@@ -92,73 +79,18 @@ fn count_frames(mut frames: ResMut<FramesShown>) {
     frames.0 += 1;
 }
 
-fn apply_launch_options(
-    options: Res<LaunchOptions>,
-    mut blend: ResMut<PaletteBlend>,
-    mut requests: MessageWriter<RequestMonsterPhase>,
-    mut cameras: Query<&mut FreeCamera>,
-) {
-    blend.locked = options.blend;
-    if let Some(phase) = options.phase {
-        requests.write(RequestMonsterPhase {
-            phase,
-            forced: true,
-        });
-    }
+fn apply_launch_options(mut cameras: Query<&mut FreeCamera>) {
     for mut camera in &mut cameras {
         camera.walk_speed = 5.0;
         camera.run_speed = 30.0;
     }
 }
 
-/// F1 : phase suivante du monstre. F2 : palette forcée. F12 : capture.
-fn shortcuts(
-    keys: Res<ButtonInput<KeyCode>>,
-    phase: Res<MonsterPhase>,
-    frames: Res<FramesShown>,
-    mut blend: ResMut<PaletteBlend>,
-    mut requests: MessageWriter<RequestMonsterPhase>,
-    mut commands: Commands,
-) {
-    if keys.just_pressed(KeyCode::F1) {
-        info!("phase demandée : {:?}", phase.next());
-        requests.write(RequestMonsterPhase {
-            phase: phase.next(),
-            forced: false,
-        });
-    }
-    if keys.just_pressed(KeyCode::F2) {
-        blend.locked = match blend.locked {
-            None => Some(1.0),
-            Some(value) if value > 0.5 => Some(0.0),
-            Some(_) => None,
-        };
-        info!("palette forcée : {:?}", blend.locked);
-    }
+/// F12 : capture.
+fn shortcuts(keys: Res<ButtonInput<KeyCode>>, frames: Res<FramesShown>, mut commands: Commands) {
     if keys.just_pressed(KeyCode::F12) {
         let path = PathBuf::from(format!("screenshots/capture-{}.png", frames.0));
         platform::capture_window(&mut commands, path, |_| {});
-    }
-}
-
-fn cycle_phases(
-    options: Res<LaunchOptions>,
-    phase: Res<MonsterPhase>,
-    time: Res<Time>,
-    mut elapsed: Local<f32>,
-    mut requests: MessageWriter<RequestMonsterPhase>,
-) {
-    let Some(period) = options.cycle else {
-        return;
-    };
-    *elapsed += time.delta_secs();
-    if *elapsed >= period {
-        *elapsed = 0.0;
-        info!("phase demandée : {:?}", phase.next());
-        requests.write(RequestMonsterPhase {
-            phase: phase.next(),
-            forced: false,
-        });
     }
 }
 

@@ -1,4 +1,4 @@
-//! Audio par `bevy_kira_audio`. La musique du monstre est dans `music`.
+//! Audio par `bevy_kira_audio`.
 
 use bevy::prelude::*;
 use bevy_asset_loader::prelude::*;
@@ -6,16 +6,14 @@ use bevy_kira_audio::prelude::*;
 use game_core::{
     AppState, NetId,
     avian3d::prelude::*,
-    combat::{
-        DamageDealt, Died, DryFired, Impact, PlayerHurt, ReloadStarted, ShotFired, WeaponKind,
-    },
+    combat::{DamageDealt, Died, DryFired, PlayerHurt, ReloadStarted, ShotFired, WeaponKind},
     enemies::{
         Brain, DoorStruck, Enemy, EnemyAlerted, EnemyAttacked, EnemyKind, EnemyRose, EnemyState,
+        Zone,
     },
     interaction::{Interacted, Outcome},
     inventory::ItemUsed,
     level::GameLayer,
-    monster::is_giant,
     player::{Lamp, PlayerDodged, PlayerId},
     save::{SaveDone, SaveOutcome},
 };
@@ -25,49 +23,31 @@ use crate::{
     ui::MenuSound,
 };
 
-mod giant;
-mod music;
 mod volume;
 
-pub use giant::GiantSounds;
-pub use music::{MusicAssets, MusicTuning};
 use volume::Effects;
 
 pub struct ClientAudioPlugin;
 
 impl Plugin for ClientAudioPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Acoustics>();
-        app.add_plugins((
-            bevy_kira_audio::AudioPlugin,
-            volume::VolumePlugin,
-            music::MusicPlugin,
-            giant::GiantAudioPlugin,
-        ))
-        .add_systems(
-            Update,
-            (
-                combat_sounds,
-                movement_sounds,
-                creature_voices,
-                creature_events,
-                object_sounds,
-                body_sounds,
+        app.add_plugins((bevy_kira_audio::AudioPlugin, volume::VolumePlugin))
+            .add_systems(
+                Update,
+                (
+                    combat_sounds,
+                    movement_sounds,
+                    creature_voices,
+                    creature_events,
+                    object_sounds,
+                    body_sounds,
+                )
+                    .run_if(in_state(AppState::InGame)),
             )
-                .run_if(in_state(AppState::InGame)),
-        )
-        .add_systems(Update, menu_sounds.run_if(resource_exists::<SoundAssets>))
-        .add_systems(OnEnter(AppState::InGame), start_ambience)
-        .add_systems(OnExit(AppState::InGame), stop_ambience);
+            .add_systems(Update, menu_sounds.run_if(resource_exists::<SoundAssets>))
+            .add_systems(OnEnter(AppState::InGame), start_ambience)
+            .add_systems(OnExit(AppState::InGame), stop_ambience);
     }
-}
-
-/// Lieu où résonnent les tirs. Chaque niveau fixe le sien.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Acoustics {
-    #[default]
-    Indoor,
-    Outdoor,
 }
 
 #[derive(AssetCollection, Resource)]
@@ -80,16 +60,7 @@ pub struct SoundAssets {
         ),
         collection(typed)
     )]
-    indoor_shots: Vec<Handle<AudioSource>>,
-    #[asset(
-        paths(
-            "audio/pistol_outdoor_1.ogg",
-            "audio/pistol_outdoor_2.ogg",
-            "audio/pistol_outdoor_3.ogg"
-        ),
-        collection(typed)
-    )]
-    outdoor_shots: Vec<Handle<AudioSource>>,
+    pistol_shots: Vec<Handle<AudioSource>>,
     #[asset(path = "audio/pistol_dry.ogg")]
     dry: Handle<AudioSource>,
     #[asset(path = "audio/pistol_reload.ogg")]
@@ -98,6 +69,8 @@ pub struct SoundAssets {
     impact: Handle<AudioSource>,
     #[asset(path = "audio/hit.ogg")]
     hit: Handle<AudioSource>,
+    #[asset(path = "audio/headshot.ogg")]
+    headshot: Handle<AudioSource>,
     #[asset(path = "audio/dodge.ogg")]
     dodge: Handle<AudioSource>,
     #[asset(
@@ -152,8 +125,6 @@ pub struct SoundAssets {
     door_strike: Handle<AudioSource>,
     #[asset(path = "audio/pickup.ogg")]
     pickup: Handle<AudioSource>,
-    #[asset(path = "audio/container.ogg")]
-    container: Handle<AudioSource>,
     #[asset(path = "audio/heal.ogg")]
     heal: Handle<AudioSource>,
     #[asset(path = "audio/ines_hurt.ogg")]
@@ -182,32 +153,16 @@ struct Speaker<'w, 's> {
 
 impl Speaker<'_, '_> {
     fn play(&mut self, sound: &Handle<AudioSource>, at: Vec3, decibels: f32) {
-        self.emit(sound, at, decibels, 3.0, true);
-    }
-
-    /// Son assez puissant pour que les murs n'y changent rien. `reach` : distance où il garde
-    /// tout son volume.
-    fn play_far(&mut self, sound: &Handle<AudioSource>, at: Vec3, decibels: f32, reach: f32) {
-        self.emit(sound, at, decibels, reach, false);
-    }
-
-    fn emit(
-        &mut self,
-        sound: &Handle<AudioSource>,
-        at: Vec3,
-        decibels: f32,
-        reach: f32,
-        muffled: bool,
-    ) {
+        /// Distance où un son garde tout son volume.
+        const REACH: f32 = 3.0;
         let Some(listener) = self.listener.iter().next() else {
             return;
         };
         let path = at - listener.translation();
         let distance = path.length();
-        let falloff = -20.0 * (distance / reach).max(1.0).log10();
+        let falloff = -20.0 * (distance / REACH).max(1.0).log10();
         // Un mur entre la source et l'oreille étouffe le son sans le cacher.
-        let blocked = muffled
-            && distance > 2.0
+        let blocked = distance > 2.0
             && Dir3::new(-path).is_ok_and(|direction| {
                 self.space
                     .cast_ray(
@@ -235,7 +190,6 @@ impl Speaker<'_, '_> {
 
 fn combat_sounds(
     sounds: Res<SoundAssets>,
-    acoustics: Res<Acoustics>,
     players: Query<(&PlayerId, &GlobalTransform)>,
     mut speaker: Speaker,
     mut shots: MessageReader<ShotFired>,
@@ -251,10 +205,9 @@ fn combat_sounds(
     };
     for shot in shots.read() {
         *shot_index += 1;
-        let takes = match (shot.weapon, *acoustics) {
-            (WeaponKind::Shotgun, _) => &sounds.shotgun_shots,
-            (_, Acoustics::Indoor) => &sounds.indoor_shots,
-            (_, Acoustics::Outdoor) => &sounds.outdoor_shots,
+        let takes = match shot.weapon {
+            WeaponKind::Shotgun => &sounds.shotgun_shots,
+            WeaponKind::Pistol => &sounds.pistol_shots,
         };
         if let Some(sound) = takes.get(*shot_index % takes.len().max(1)) {
             speaker.play(sound, shot.origin, -1.0);
@@ -262,17 +215,16 @@ fn combat_sounds(
         // Une gerbe n'a qu'un son d'impact, celui d'un corps touché de préférence.
         let impacts = || shot.traces.iter().filter_map(|trace| trace.impact);
         let loudest = impacts()
-            .find(|impact| impact.target.is_some())
+            .find(|impact| impact.zone == Some(Zone::Head))
+            .or_else(|| impacts().find(|impact| impact.target.is_some()))
             .or_else(|| impacts().next());
-        // Ressac répond avec ses propres sons, voir `giant`.
-        let giant = |impact: &Impact| impact.target.is_some_and(is_giant);
-        if let Some(impact) = loudest.filter(|impact| !giant(impact)) {
-            let sound = if impact.target.is_some() {
-                &sounds.hit
-            } else {
-                &sounds.impact
+        if let Some(impact) = loudest {
+            let (sound, volume) = match (impact.target, impact.zone) {
+                (_, Some(Zone::Head)) => (&sounds.headshot, -1.0),
+                (Some(_), _) => (&sounds.hit, -4.0),
+                (None, _) => (&sounds.impact, -4.0),
             };
-            speaker.play(sound, impact.point, -4.0);
+            speaker.play(sound, impact.point, volume);
         }
     }
     for at in dry.read().filter_map(|event| place(event.player)) {
@@ -412,7 +364,6 @@ fn object_sounds(
         let (sound, volume) = match event.outcome {
             Outcome::Took(_) => (&sounds.pickup, -5.0),
             Outcome::Full(_) | Outcome::Locked(_) | Outcome::Bolted => (&sounds.door_locked, -5.0),
-            Outcome::Searched(_) => (&sounds.container, -5.0),
             Outcome::DoorOpened => (&sounds.door_open, -5.0),
             Outcome::DoorClosed => (&sounds.door_close, -5.0),
             Outcome::Unlocked(_) | Outcome::Unbolted => (&sounds.door_unlock, -3.0),

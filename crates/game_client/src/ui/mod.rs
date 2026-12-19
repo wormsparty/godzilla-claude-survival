@@ -106,8 +106,6 @@ pub fn item_key(item: ItemKind) -> &'static str {
         ItemKind::Satchel => "item.satchel",
         ItemKind::PharmacyKey => "item.pharmacy_key",
         ItemKind::StairsBadge => "item.stairs_badge",
-        ItemKind::StationKey => "item.station_key",
-        ItemKind::MetroKey => "item.metro_key",
     }
 }
 
@@ -184,7 +182,7 @@ mod tests {
         for word in sources.iter().flat_map(|source| source.split('"')) {
             let families = [
                 "title.", "menu.", "over.", "ending.", "pause.", "bag.", "refusal.", "hud.",
-                "say.", "options.",
+                "say.", "options.", "credits.",
             ];
             if families.iter().any(|family| word.starts_with(family)) {
                 assert!(locale.texts.contains_key(word), "texte manquant : {word}");

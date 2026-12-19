@@ -11,7 +11,7 @@ use game_core::{
     AppState,
     avian3d::prelude::*,
     data::RonAssetPlugin,
-    level::GameLayer,
+    enemies::Targets,
     player::{PlayerId, PlayerIntent, PlayerTuning},
 };
 use leafwing_input_manager::{plugin::InputManagerSystem, prelude::*};
@@ -76,7 +76,8 @@ pub enum Action {
     Interact,
     Heal,
     Lamp,
-    SwapWeapon,
+    NextWeapon,
+    PreviousWeapon,
     Inventory,
     Pause,
 }
@@ -107,6 +108,14 @@ struct Triggers {
     keys: Vec<KeyCode>,
     mouse: Vec<MouseButton>,
     pad: Vec<GamepadButton>,
+    wheel: Option<Wheel>,
+}
+
+/// Un cran de molette.
+#[derive(Clone, Copy, Debug, Deserialize)]
+enum Wheel {
+    Up,
+    Down,
 }
 
 impl Bindings {
@@ -136,6 +145,13 @@ impl Bindings {
             }
             for button in &triggers.pad {
                 map.insert(*action, *button);
+            }
+            if let Some(wheel) = triggers.wheel {
+                let step = match wheel {
+                    Wheel::Up => MouseScrollDirection::UP,
+                    Wheel::Down => MouseScrollDirection::DOWN,
+                };
+                map.insert(*action, step);
             }
         }
         map
@@ -205,7 +221,7 @@ fn look(
 
 fn write_intent(
     tuning: Res<PlayerTuning>,
-    space: SpatialQuery,
+    targets: Targets,
     owner: Res<PointerOwner>,
     overlay: Res<Overlay>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -252,24 +268,23 @@ fn write_intent(
         intent.interact |= actions.just_pressed(&Action::Interact);
         intent.heal |= actions.just_pressed(&Action::Heal);
         intent.toggle_lamp |= actions.just_pressed(&Action::Lamp);
-        intent.swap_weapon |= actions.just_pressed(&Action::SwapWeapon);
+        intent.next_weapon |= actions.just_pressed(&Action::NextWeapon);
+        intent.previous_weapon |= actions.just_pressed(&Action::PreviousWeapon);
 
         let eye = tuning.body.eye(position.0);
         let sight = Ray3d::new(view.translation, camera.direction());
-        intent.aim_direction = aim_from(eye, sight, entity, &space);
+        intent.aim_direction = aim_from(eye, sight, entity, &targets);
     }
 }
 
 /// La caméra est décalée sur l'épaule : on vise ce que montre le centre de l'écran, vu de l'œil.
-fn aim_from(eye: Vec3, sight: Ray3d, shooter: Entity, space: &SpatialQuery) -> Vec3 {
+fn aim_from(eye: Vec3, sight: Ray3d, shooter: Entity, targets: &Targets) -> Vec3 {
     const FAR: f32 = 100.0;
-    let filter = SpatialQueryFilter::from_mask([GameLayer::World, GameLayer::Hostile])
-        .with_excluded_entities([shooter]);
     // Ignorer ce qui se trouve entre la caméra et Inès.
     let skip = (eye - sight.origin).dot(*sight.direction).max(0.0);
     let start = sight.origin + sight.direction * skip;
-    let reach = space
-        .cast_ray(start, sight.direction, FAR, true, &filter)
+    let reach = targets
+        .trace(start, sight.direction, FAR, shooter)
         .map_or(FAR, |hit| hit.distance);
     let offset = start + sight.direction * reach - eye;
     // Un obstacle collé au visage donnerait une direction absurde.
@@ -367,13 +382,14 @@ mod tests {
             Action::Interact,
             Action::Heal,
             Action::Lamp,
-            Action::SwapWeapon,
+            Action::NextWeapon,
+            Action::PreviousWeapon,
             Action::Inventory,
             Action::Pause,
         ] {
             let triggers = &bindings.buttons[&action];
             assert!(
-                !triggers.keys.is_empty() || !triggers.mouse.is_empty(),
+                !triggers.keys.is_empty() || !triggers.mouse.is_empty() || triggers.wheel.is_some(),
                 "{action:?} au clavier"
             );
             assert!(!triggers.pad.is_empty(), "{action:?} à la manette");

@@ -11,6 +11,9 @@
             magazine: 12,
             shot_interval: 0.24,
             reload_seconds: 1.55,
+            // Ranger cette arme, puis la sortir.
+            stow_seconds: 0.3,
+            draw_seconds: 0.35,
             // Portée du bruit, en mètres.
             noise: 22.0,
             spread: (
@@ -35,6 +38,8 @@
             magazine: 4,
             shot_interval: 0.95,
             reload_seconds: 2.3,
+            stow_seconds: 0.45,
+            draw_seconds: 0.5,
             noise: 30.0,
             spread: (
                 steady: 0.4,

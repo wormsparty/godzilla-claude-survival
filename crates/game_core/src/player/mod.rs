@@ -218,7 +218,8 @@ pub struct PlayerIntent {
     pub interact: bool,
     pub heal: bool,
     pub toggle_lamp: bool,
-    pub swap_weapon: bool,
+    pub next_weapon: bool,
+    pub previous_weapon: bool,
 }
 
 impl Default for PlayerIntent {
@@ -234,7 +235,8 @@ impl Default for PlayerIntent {
             interact: false,
             heal: false,
             toggle_lamp: false,
-            swap_weapon: false,
+            next_weapon: false,
+            previous_weapon: false,
         }
     }
 }
@@ -516,6 +518,7 @@ fn treat(
             }
         } else if intent.heal
             && vitals.hands_free()
+            && !weapon.is_switching()
             && !dodge.is_active()
             && health.current < health.max
             && let Some(item) = inventory.best_heal(health.max - health.current, &items)

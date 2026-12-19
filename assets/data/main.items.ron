@@ -1,4 +1,4 @@
-// Objets, inventaire et conteneurs.
+// Objets et inventaire.
 (
     slots: 8,
     max_slots: 12,
@@ -18,27 +18,5 @@
         Satchel: (stack: 1),
         PharmacyKey: (stack: 1),
         StairsBadge: (stack: 1),
-        StationKey: (stack: 1),
-        MetroKey: (stack: 1),
     },
-    // `stack` absent : conteneur vide.
-    loot: {
-        "ward": [
-            (stack: Some((item: PistolAmmo, count: 3)), weight: 1.0),
-            (stack: Some((item: Bandage)), weight: 0.7),
-            (stack: None, weight: 0.8),
-        ],
-        "medical": [
-            (stack: Some((item: Bandage)), weight: 1.4),
-            (stack: Some((item: PistolAmmo, count: 2)), weight: 0.5),
-            (stack: None, weight: 0.4),
-        ],
-        "storage": [
-            (stack: Some((item: PistolAmmo, count: 3)), weight: 1.0),
-            (stack: Some((item: Shells, count: 1)), weight: 0.4),
-            (stack: None, weight: 0.6),
-        ],
-    },
-    // Coefficients extrêmes de l'aide discrète, et nombre de balles jugé confortable.
-    favor: (least: 0.6, most: 1.5, enough_ammunition: 24.0),
 )

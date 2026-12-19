@@ -1,23 +1,17 @@
 //! Niveaux décrits par des données : murs, portes, meubles, objets, ennemis, salles sûres.
 
-pub mod blocks;
-
 use std::f32::consts::FRAC_PI_2;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub use blocks::{Block, BlockBroken, BlockKind, BlockSpec};
-
 use crate::{
     AppState, NetId,
     data::RonAssetPlugin,
-    director::{Director, Zone},
     enemies::{self, EnemyKind},
-    interaction::{Container, Interactable, NetIds, Pickup},
+    interaction::{Interactable, NetIds, Pickup},
     inventory::{ItemKind, Stack},
-    monster::{Encounter, EncounterSpec, MonsterPhase},
     navigation::{self, Navigation},
     player::{PlayerId, Vitals},
 };
@@ -28,7 +22,6 @@ impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(RonAssetPlugin::<LevelData>::new("level.ron"))
             .add_message::<LevelCompleted>()
-            .add_message::<BlockBroken>()
             .add_systems(
                 OnEnter(AppState::InGame),
                 populate
@@ -39,7 +32,7 @@ impl Plugin for LevelPlugin {
                 FixedUpdate,
                 (
                     close_safe_doors,
-                    sync_doors,
+                    swing_doors,
                     navigation::rebuild,
                     reach_exit,
                 )
@@ -66,8 +59,6 @@ pub enum GameLayer {
     Player,
     /// Ennemis et cibles.
     Hostile,
-    /// Limites invisibles d'un lieu en plein air : elles arrêtent les corps, pas les balles.
-    Bounds,
 }
 
 const WALL_THICKNESS: f32 = 0.2;
@@ -77,6 +68,8 @@ const WINDOW_SILL: f32 = 1.0;
 const WINDOW_TOP: f32 = 2.3;
 /// Secondes avant que la porte d'une salle sûre se referme seule.
 const SAFE_DOOR_DELAY: f32 = 2.5;
+/// Temps que met un battant pour aller se ranger contre le mur.
+const SWING_SECONDS: f32 = 0.5;
 
 /// Rectangle au sol (x, z).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -120,12 +113,6 @@ impl Placement {
 #[derive(Asset, TypePath, Resource, Clone, Debug, Deserialize)]
 pub struct LevelData {
     pub name: String,
-    /// Niveau suivant. Absent : la sortie termine la partie.
-    #[serde(default)]
-    pub next: Option<String>,
-    /// Faux en plein air : ni plafond, ni étage au-dessus de la rue.
-    #[serde(default = "yes")]
-    pub roof: bool,
     pub bounds: Area,
     pub height: f32,
     pub start: Placement,
@@ -141,29 +128,9 @@ pub struct LevelData {
     pub passages: Vec<(Vec2, f32)>,
     pub windows: Vec<(Vec2, f32)>,
     pub props: Vec<PropSpec>,
-    /// Grands volumes : immeubles, véhicules, abris.
-    #[serde(default)]
-    pub blocks: Vec<BlockSpec>,
     pub lamps: Vec<LampSpec>,
     pub items: Vec<ItemSpot>,
-    pub containers: Vec<ContainerSpec>,
     pub enemies: Vec<EnemySpot>,
-    /// Trous où les ennemis ordinaires se cachent quand le monstre approche.
-    #[serde(default)]
-    pub burrows: Vec<Vec2>,
-    /// Apparition scriptée du monstre.
-    #[serde(default)]
-    pub encounter: Option<EncounterSpec>,
-    /// Ce que le directeur peut y faire.
-    #[serde(default)]
-    pub director: Option<Zone>,
-    /// En plein air, la mer reprend au-delà de ce point, au sud. Elle borde toujours le nord.
-    #[serde(default)]
-    pub south_shore: Option<f32>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -173,6 +140,13 @@ pub struct DoorSpec {
     pub width: f32,
     #[serde(default)]
     pub lock: Lock,
+    /// Côté des gonds, vu de face : -1 ou 1 sur l'axe du mur.
+    #[serde(default = "left_hinge")]
+    pub hinge: f32,
+}
+
+fn left_hinge() -> f32 {
+    -1.0
 }
 
 fn door_width() -> f32 {
@@ -225,12 +199,6 @@ pub struct ItemSpot {
     pub stack: Stack,
     /// Hauteur comprise (y).
     pub at: Vec3,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct ContainerSpec {
-    pub place: Placement,
-    pub table: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -320,19 +288,8 @@ impl LevelData {
 
     /// Tout ce qui gêne le passage, portes exceptées.
     pub fn shapes(&self) -> Vec<Shape> {
-        let furniture = self
-            .containers
-            .iter()
-            .map(|c| (&c.place, Container::SIZE))
-            .map(|(place, size)| Shape {
-                center: Vec3::new(place.at.x, size.y / 2.0, place.at.y),
-                size,
-                yaw: place.yaw.to_radians(),
-            });
         let mut shapes = self.wall_shapes();
         shapes.extend(self.prop_shapes());
-        shapes.extend(self.blocks.iter().map(BlockSpec::shape));
-        shapes.extend(furniture);
         shapes
     }
 
@@ -370,11 +327,13 @@ pub fn safe_door(level: &LevelData, at: Vec3) -> bool {
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[require(Interactable)]
+#[require(Interactable, Ajar)]
 pub struct Door {
     pub open: bool,
     pub lock: Lock,
     pub width: f32,
+    /// Côté des gonds : -1 ou 1 sur l'axe local X.
+    pub hinge: f32,
     /// Côté vers lequel le battant s'écarte : 1 ou -1 sur l'axe local Z.
     pub swing: f32,
     /// Secondes depuis l'ouverture.
@@ -393,6 +352,16 @@ impl Door {
         self.open = true;
         self.idle = 0.0;
     }
+}
+
+/// Ouverture du battant : 0 fermé, 1 à plat contre le mur. À part de `Door`, dont chaque
+/// changement fait refaire la navigation.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ajar(pub f32);
+
+impl Ajar {
+    /// Le battant ne barre plus le passage.
+    const CLEAR: f32 = 0.3;
 }
 
 #[derive(Message, Clone, Copy, Debug, Serialize, Deserialize)]
@@ -416,8 +385,6 @@ pub fn level_id(category: u32, index: usize) -> NetId {
 
 const DOORS: u32 = 1;
 const ITEMS: u32 = 2;
-const CONTAINERS: u32 = 3;
-const BLOCKS: u32 = 5;
 const ENEMIES: u32 = 6;
 
 pub fn enemy_id(index: usize) -> NetId {
@@ -438,12 +405,7 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
         solid(&mut commands, shape);
     }
     let (middle, extent) = (level.bounds.center(), level.bounds.1 - level.bounds.0);
-    let slabs: &[f32] = if level.roof {
-        &[-0.5, level.height + 0.5]
-    } else {
-        &[-0.5]
-    };
-    for y in slabs.iter().copied() {
+    for y in [-0.5, level.height + 0.5] {
         solid(
             &mut commands,
             Shape {
@@ -465,34 +427,13 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
         );
     }
 
-    if !level.roof {
-        const TALL: f32 = 6.0;
-        for (side, size) in [
-            (Vec2::X, Vec3::new(1.0, TALL, extent.y)),
-            (Vec2::Y, Vec3::new(extent.x, TALL, 1.0)),
-        ] {
-            for sign in [-1.0, 1.0] {
-                let at = middle + side * sign * (extent / 2.0 + 0.5);
-                commands.spawn((
-                    RigidBody::Static,
-                    Collider::cuboid(size.x, size.y, size.z),
-                    CollisionLayers::new(GameLayer::Bounds, LayerMask::ALL),
-                    Transform::from_xyz(at.x, TALL / 2.0, at.y),
-                    DespawnOnExit(AppState::InGame),
-                ));
-            }
-        }
-    }
-    for (index, spec) in level.blocks.iter().enumerate() {
-        blocks::spawn(&mut commands, level_id(BLOCKS, index), spec);
-    }
-
     let mut doors = Vec::new();
     for (index, spec) in level.doors.iter().enumerate() {
         let door = Door {
             open: false,
             lock: spec.lock,
             width: spec.width,
+            hinge: spec.hinge,
             swing: 1.0,
             idle: 0.0,
         };
@@ -518,28 +459,6 @@ fn populate(mut commands: Commands, level: Res<LevelData>) {
             level_id(ITEMS, index),
             Transform::from_translation(spot.at),
             DespawnOnExit(AppState::InGame),
-        ));
-    }
-    let furniture = |place: &Placement, size: Vec3| {
-        (
-            place.transform(),
-            RigidBody::Static,
-            Collider::compound(vec![(
-                Vec3::Y * size.y / 2.0,
-                Quat::IDENTITY,
-                Collider::cuboid(size.x, size.y, size.z),
-            )]),
-            DespawnOnExit(AppState::InGame),
-        )
-    };
-    for (index, spec) in level.containers.iter().enumerate() {
-        commands.spawn((
-            Container {
-                table: spec.table.clone(),
-                opened: false,
-            },
-            level_id(CONTAINERS, index),
-            furniture(&spec.place, Container::SIZE),
         ));
     }
     let mut waiting = Vec::new();
@@ -585,32 +504,32 @@ fn close_safe_doors(
     }
 }
 
-/// Une porte ouverte ne gêne plus personne : seul son battant reste affiché, sur le côté.
-fn sync_doors(mut commands: Commands, doors: Query<(Entity, &Door), Changed<Door>>) {
-    for (entity, door) in &doors {
-        if door.open {
+/// Fait pivoter les battants. Ouverts, ils se rangent à plat contre le mur et ne gênent plus
+/// personne : seule la porte fermée arrête les corps.
+fn swing_doors(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut doors: Query<(Entity, &Door, &mut Ajar, Has<ColliderDisabled>)>,
+) {
+    for (entity, door, mut ajar, disabled) in &mut doors {
+        let goal = f32::from(u8::from(door.open));
+        let next = ajar.0.move_towards(goal, time.delta_secs() / SWING_SECONDS);
+        ajar.set_if_neq(Ajar(next));
+        let clear = door.open && ajar.0 >= Ajar::CLEAR;
+        if clear && !disabled {
             commands.entity(entity).insert(ColliderDisabled);
-        } else {
+        } else if !clear && disabled {
             commands.entity(entity).remove::<ColliderDisabled>();
         }
     }
 }
 
-/// La sortie n'ouvre qu'une fois passées les apparitions obligatoires, et le calme revenu.
+/// La sortie demande que tous les joueurs vivants y soient.
 fn reach_exit(
     level: Res<LevelData>,
-    encounter: Res<Encounter>,
-    director: Res<Director>,
-    phase: Res<MonsterPhase>,
     players: Query<(&Transform, &Vitals), With<PlayerId>>,
     mut done: MessageWriter<LevelCompleted>,
 ) {
-    let scripted = level.encounter.is_some() && !encounter.is_over();
-    let owed = level.director.as_ref().is_some_and(|z| director.owes(z));
-    let present = *phase != MonsterPhase::Dormant && !encounter.is_hoax();
-    if scripted || owed || present {
-        return;
-    }
     let mut alive = players.iter().filter(|(_, v)| !v.is_dead()).peekable();
     if alive.peek().is_some() && alive.all(|(t, _)| level.exit.contains(t.translation.xz())) {
         done.write(LevelCompleted);

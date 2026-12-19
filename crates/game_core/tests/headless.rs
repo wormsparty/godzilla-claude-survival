@@ -6,12 +6,7 @@ use bevy::{
     mesh::MeshPlugin, prelude::*, state::app::StatesPlugin, time::TimeUpdateStrategy,
     transform::TransformPlugin,
 };
-use game_core::{
-    GameCorePlugin,
-    avian3d::prelude::*,
-    monster::{MonsterPhase, RequestMonsterPhase},
-    rng::GameRng,
-};
+use game_core::{GameCorePlugin, avian3d::prelude::*, rng::GameRng};
 use rand::RngCore;
 
 fn headless_app() -> App {
@@ -30,15 +25,6 @@ fn headless_app() -> App {
     app.finish();
     app.cleanup();
     app
-}
-
-fn request(app: &mut App, phase: MonsterPhase, forced: bool) -> MonsterPhase {
-    app.world_mut()
-        .write_message(RequestMonsterPhase { phase, forced });
-    for _ in 0..3 {
-        app.update();
-    }
-    *app.world().resource::<MonsterPhase>()
 }
 
 #[test]
@@ -63,31 +49,6 @@ fn capsule_lands_on_the_floor() {
     }
     let height = app.world().get::<Transform>(capsule).unwrap().translation.y;
     assert!((height - 0.85).abs() < 0.05, "hauteur finale : {height}");
-}
-
-#[test]
-fn monster_follows_its_cycle() {
-    let mut app = headless_app();
-    assert_eq!(
-        request(&mut app, MonsterPhase::Rampage, false),
-        MonsterPhase::Dormant,
-        "on ne saute pas le présage"
-    );
-    for phase in [
-        MonsterPhase::Omen,
-        MonsterPhase::Arrival,
-        MonsterPhase::Rampage,
-        MonsterPhase::Retreat,
-        MonsterPhase::Dormant,
-        MonsterPhase::Omen,
-        MonsterPhase::Dormant,
-    ] {
-        assert_eq!(request(&mut app, phase, false), phase);
-    }
-    assert_eq!(
-        request(&mut app, MonsterPhase::Rampage, true),
-        MonsterPhase::Rampage
-    );
 }
 
 #[test]

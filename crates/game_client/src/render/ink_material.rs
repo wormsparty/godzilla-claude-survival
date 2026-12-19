@@ -48,7 +48,7 @@ pub struct InkParams {
     pub sky_ambient: f32,
     /// Clarté propre de la surface : sous 1 elle tombe plus vite dans l'encre.
     pub brightness: f32,
-    /// Luminosité ajoutée, pour une fenêtre allumée ou une branchie.
+    /// Luminosité ajoutée, pour une lampe ou un œil.
     pub glow: f32,
     /// 1 = hachures selon les UV (personnages), 0 = triplanaire en espace objet (décors).
     pub hatch_from_uv: f32,

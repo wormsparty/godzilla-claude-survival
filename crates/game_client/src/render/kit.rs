@@ -9,9 +9,9 @@ use bevy::{
 
 use super::{InkMaterial, InkParams, InkStyle, StyleAssets, ink_material::HatchTexture};
 
-/// Matériaux déjà créés, par clarté et lueur en millièmes.
+/// Matériaux déjà créés, par clarté et lueur en millièmes, pour un décor ou une peau.
 #[derive(Resource, Default)]
-pub struct InkCache(HashMap<(i32, i32), Handle<InkMaterial>>);
+pub struct InkCache(HashMap<(i32, i32, bool), Handle<InkMaterial>>);
 
 #[derive(SystemParam)]
 pub struct InkKit<'w> {
@@ -30,29 +30,36 @@ impl InkKit<'_> {
 
     /// Clarté propre de la surface, puis lumière ajoutée.
     pub fn ink(&mut self, brightness: f32, glow: f32) -> MeshMaterial3d<InkMaterial> {
-        let key = [brightness, glow].map(|value| (value * 1000.0).round() as i32);
-        if let Some(found) = self.cache.0.get(&(key[0], key[1])) {
+        self.material(brightness, glow, false)
+    }
+
+    /// Pour un maillage déformé par un squelette : hachures selon les UV, envers visible.
+    pub fn skin(&mut self, brightness: f32, glow: f32) -> MeshMaterial3d<InkMaterial> {
+        self.material(brightness, glow, true)
+    }
+
+    fn material(&mut self, brightness: f32, glow: f32, skin: bool) -> MeshMaterial3d<InkMaterial> {
+        let [bright, lit] = [brightness, glow].map(|value| (value * 1000.0).round() as i32);
+        let key = (bright, lit, skin);
+        if let Some(found) = self.cache.0.get(&key) {
             return MeshMaterial3d(found.clone());
         }
         let Some(style) = self.styles.get(&self.assets.style) else {
             return MeshMaterial3d(Handle::default());
         };
         let params = InkParams::new(style, brightness).with_glow(glow);
-        let handle = self.materials.add(params.material(&self.hatch));
-        self.cache.0.insert((key[0], key[1]), handle.clone());
-        MeshMaterial3d(handle)
-    }
-
-    /// Pour un maillage déformé par un squelette : hachures selon les UV, envers visible.
-    pub fn skin(&mut self, brightness: f32) -> MeshMaterial3d<InkMaterial> {
-        let Some(style) = self.styles.get(&self.assets.style) else {
-            return MeshMaterial3d(Handle::default());
+        let mut material = if skin {
+            params.with_uv_hatching().material(&self.hatch)
+        } else {
+            params.material(&self.hatch)
         };
-        let params = InkParams::new(style, brightness).with_uv_hatching();
-        let mut material = params.material(&self.hatch);
-        // Une veste ouverte montre son envers.
-        material.base.cull_mode = None;
-        MeshMaterial3d(self.materials.add(material))
+        if skin {
+            // Une veste ouverte montre son envers.
+            material.base.cull_mode = None;
+        }
+        let handle = self.materials.add(material);
+        self.cache.0.insert(key, handle.clone());
+        MeshMaterial3d(handle)
     }
 
     pub fn cube(&mut self, size: Vec3) -> Mesh3d {

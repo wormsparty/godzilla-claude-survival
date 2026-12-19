@@ -11,24 +11,20 @@ use bevy::{
     },
 };
 use game_client::{GameClientPlugin, dev::LaunchOptions, settings::Settings};
-use game_core::{GameCorePlugin, monster::MonsterPhase};
+use game_core::GameCorePlugin;
 
 const USAGE: &str = "\
 Options :
-  --scene <hospital|street|avenue|test|style>  ouvre directement une scène
+  --scene <hospital|test|creatures>  ouvre directement une scène
   --seed <n>                 graine de la simulation
   --threads <n>              nombre maximal de fils d'exécution
   --screenshot <fichier>     enregistre une capture puis quitte
   --bench <images>           mesure le temps par image puis quitte
   --settings <default|player>  avec player, mesure et captures suivent les options du joueur
-  --phase <omen|arrival|rampage|retreat>
-  --skip <secondes>          avance l'horloge du directeur
-  --cycle <secondes>         passe à la phase suivante du monstre à cet intervalle
-  --blend <0..1>             fige le mélange de palettes
   --camera-offset <x,y,z>    décale la caméra de la scène
   --frames <n,écart>         plusieurs captures, espacées de ce nombre d'images
   --act <a,b,...>            tient des actions : forward back left right aim fire reload sprint dodge
-                             interact heal lamp swap inventory pause turn nod ; confirm valide les menus
+                             interact heal lamp swap swaps inventory pause turn nod ; confirm valide les menus
   --look <droite,haut>       oriente la caméra d'épaule, en degrés
   --spawn <x,z>              place le joueur
   --size <largeur,hauteur>   fenêtre de cette taille, par exemple 3440,1440";
@@ -133,18 +129,6 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
                     "default" => false,
                     _ => return Err(format!("options inconnues : {value}")),
                 };
-            }
-            "--blend" => launch.blend = Some(number(&name, &value)?),
-            "--cycle" => launch.cycle = Some(number::<f32>(&name, &value)?.max(0.1)),
-            "--skip" => launch.skip = number::<f32>(&name, &value)?.max(0.0),
-            "--phase" => {
-                launch.phase = Some(match value.as_str() {
-                    "omen" => MonsterPhase::Omen,
-                    "arrival" => MonsterPhase::Arrival,
-                    "rampage" => MonsterPhase::Rampage,
-                    "retreat" => MonsterPhase::Retreat,
-                    _ => return Err(format!("phase inconnue : {value}")),
-                });
             }
             "--camera-offset" => {
                 let [x, y, z] = numbers(&name, &value)?;

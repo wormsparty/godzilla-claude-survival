@@ -4,10 +4,10 @@ use bevy::prelude::*;
 use game_core::{
     AppState,
     combat::{Aim, DamageDealt, Health, PlayerHurt, Weapon, WeaponCatalog},
-    interaction::{Container, Focus, Interacted, Outcome, Pickup},
+    enemies::Zone,
+    interaction::{Focus, Interacted, Outcome, Pickup},
     inventory::{Inventory, ItemUsed},
     level::Door,
-    monster::{GiantStruck, is_giant},
     player::{Condition, PlayerId, PlayerIntent, PlayerTuning, Vitals},
     save::{SaveDone, SaveOutcome},
 };
@@ -15,7 +15,7 @@ use game_core::{
 use super::{Overlay, Texts, item_key};
 use crate::{
     input::LocalPlayer,
-    render::{InkCamera, InkStyle, PaletteBlend, StyleAssets},
+    render::{InkCamera, InkStyle, StyleAssets},
 };
 
 const TICK_LENGTH: f32 = 13.0;
@@ -236,7 +236,7 @@ fn update_reticle(
         return;
     };
     for mut visibility in &mut reticle {
-        let ready = intent.aiming && aim.raised >= 1.0 && !weapon.is_reloading();
+        let ready = intent.aiming && aim.raised >= 1.0 && !weapon.is_busy();
         visibility.set_if_neq(shown(ready));
     }
     // L'écart des traits montre la vraie dispersion à l'écran.
@@ -261,7 +261,7 @@ fn update_ammunition(
         .get(&weapon.kind)
         .map_or(0, |spec| inventory.count(spec.ammunition));
     for (mut text, mut visibility) in &mut texts {
-        visibility.set_if_neq(shown(aim.raised > 0.0 || weapon.is_reloading()));
+        visibility.set_if_neq(shown(aim.raised > 0.0 || weapon.is_busy()));
         let label = format!("{} / {reserve}", weapon.loaded);
         if text.0 != label {
             text.0 = label;
@@ -273,24 +273,25 @@ fn update_hit_mark(
     time: Res<Time>,
     players: Query<&PlayerId, With<LocalPlayer>>,
     mut hits: MessageReader<DamageDealt>,
-    mut giant: MessageReader<GiantStruck>,
-    mut marks: Query<(&mut HitMark, &mut Visibility)>,
+    mut marks: Query<(&mut HitMark, &mut Visibility, &mut UiTransform)>,
 ) {
-    let landed = hits
+    let (mut landed, mut head) = (false, false);
+    for hit in hits
         .read()
-        .filter(|hit| !is_giant(hit.target))
-        .any(|hit| players.iter().any(|player| *player == hit.by));
-    // Une balle qui ricoche sur le monstre ne doit surtout pas passer pour un coup au but.
-    let wounded = giant
-        .read()
-        .any(|hit| hit.kept > 0.0 && players.iter().any(|player| Some(*player) == hit.by));
-    let landed = landed || wounded;
-    for (mut mark, mut visibility) in &mut marks {
-        mark.0 = if landed {
-            0.12
+        .filter(|hit| players.iter().any(|player| *player == hit.by))
+    {
+        landed = true;
+        head |= hit.zone == Some(Zone::Head);
+    }
+    for (mut mark, mut visibility, mut transform) in &mut marks {
+        if landed {
+            // Dans la tête, la marque est plus grande et reste plus longtemps.
+            let (seconds, size) = if head { (0.3, 1.8) } else { (0.12, 1.0) };
+            mark.0 = seconds;
+            transform.scale = Vec2::splat(size);
         } else {
-            (mark.0 - time.delta_secs()).max(0.0)
-        };
+            mark.0 = (mark.0 - time.delta_secs()).max(0.0);
+        }
         visibility.set_if_neq(shown(mark.0 > 0.0));
     }
 }
@@ -301,7 +302,6 @@ fn update_prompt(
     players: Query<&Focus, With<LocalPlayer>>,
     pickups: Query<&Pickup>,
     doors: Query<&Door>,
-    containers: Query<(), With<Container>>,
     mut prompts: Query<(&mut Text, &mut Visibility), With<Prompt>>,
 ) {
     let target = players
@@ -318,8 +318,6 @@ fn update_prompt(
         } else if let Ok(door) = doors.get(target) {
             // Rien n'annonce une porte verrouillée : on l'apprend en essayant.
             texts.get(if door.open { "hud.close" } else { "hud.open" })
-        } else if containers.contains(target) {
-            texts.get("hud.search")
         } else {
             return None;
         })
@@ -351,8 +349,6 @@ fn say(
         line = match event.outcome {
             Outcome::Took(stack) => Some(texts.with("say.took", &name(stack.item))),
             Outcome::Full(_) => Some(texts.get("say.full")),
-            Outcome::Searched(Some(stack)) => Some(texts.with("say.found", &name(stack.item))),
-            Outcome::Searched(None) => Some(texts.get("say.empty")),
             Outcome::Unlocked(key) => Some(texts.with("say.unlocked", &name(key))),
             Outcome::Locked(key) => Some(texts.with("say.locked", &name(key))),
             Outcome::Bolted => Some(texts.get("say.bolted")),
@@ -363,7 +359,6 @@ fn say(
     for done in saves.read().filter(|done| local(&done.player)) {
         line = Some(texts.get(match done.outcome {
             SaveOutcome::Saved => "say.saved",
-            SaveOutcome::Forbidden => "say.unsafe",
             SaveOutcome::Failed => "say.save_failed",
         }));
     }
@@ -434,15 +429,14 @@ fn update_treatment(
 fn tint(
     styles: Res<Assets<InkStyle>>,
     assets: Res<StyleAssets>,
-    blend: Res<PaletteBlend>,
     mut shapes: Query<(&mut BackgroundColor, &mut Outline), With<Light>>,
     mut texts: Query<(&mut TextColor, &mut TextShadow), With<Light>>,
 ) {
     let Some(style) = styles.get(&assets.style) else {
         return;
     };
-    let light = Color::from(style.survival.light.mix(&style.monster.light, blend.value));
-    let ink = Color::from(style.survival.ink.mix(&style.monster.ink, blend.value));
+    let light = Color::from(style.palette.light);
+    let ink = Color::from(style.palette.ink);
     for (mut fill, mut outline) in &mut shapes {
         fill.0 = light;
         outline.color = ink;

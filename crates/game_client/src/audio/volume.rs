@@ -1,4 +1,4 @@
-//! Volumes choisis par le joueur. Chaque canal a sa piste, dont le gain s'ajoute au mixage sans
+//! Volumes choisis par le joueur. Le gain du canal s'ajoute au mixage sans
 //! remplacer le volume propre à chaque son, ce que ferait `AudioControl::set_volume`.
 
 use bevy::prelude::*;
@@ -10,13 +10,10 @@ pub struct VolumePlugin;
 
 impl Plugin for VolumePlugin {
     fn build(&self, app: &mut App) {
-        let silent = || VolumeControlBuilder::new(Decibels::SILENCE);
-        let (mut music, mut effects) = (AudioTrack::new(), AudioTrack::new());
+        let mut effects = AudioTrack::new();
         app.insert_resource(Gains {
-            music: music.add_effect(silent()),
-            effects: effects.add_effect(silent()),
+            effects: effects.add_effect(VolumeControlBuilder::new(Decibels::SILENCE)),
         })
-        .add_audio_channel_with_track::<Music>(music)
         .add_audio_channel_with_track::<Effects>(effects)
         .add_systems(
             Update,
@@ -25,26 +22,19 @@ impl Plugin for VolumePlugin {
     }
 }
 
-/// Canal réservé aux pistes de musique : l'arrêter ne coupe aucun effet.
-#[derive(Resource)]
-pub struct Music;
-
-/// Tout le reste : effets, voix, ambiance, menus.
+/// Effets, voix, ambiance, menus.
 #[derive(Resource)]
 pub struct Effects;
 
 #[derive(Resource)]
 struct Gains {
-    music: <VolumeControlBuilder as AudioEffect>::Handle,
     effects: <VolumeControlBuilder as AudioEffect>::Handle,
 }
 
 fn apply_volumes(settings: Res<Settings>, mut gains: ResMut<Gains>) {
-    let gain = |volume: i32| decibels(fraction(settings.master_volume) * fraction(volume));
-    let (music, effects) = (gain(settings.music_volume), gain(settings.effects_volume));
+    let level = fraction(settings.master_volume) * fraction(settings.effects_volume);
     // Le fondu par défaut, de 10 ms, évite un claquement.
-    gains.music.set_volume(music, default());
-    gains.effects.set_volume(effects, default());
+    gains.effects.set_volume(decibels(level), default());
 }
 
 /// L'oreille juge le volume sur une échelle courbe : à 50 %, -12 dB et non -6.

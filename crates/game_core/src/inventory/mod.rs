@@ -1,7 +1,6 @@
-//! Objets, inventaire à emplacements, soins et tirage des conteneurs.
+//! Objets, inventaire à emplacements et soins.
 
 use bevy::{platform::collections::HashMap, prelude::*};
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -42,8 +41,6 @@ pub enum ItemKind {
     Satchel,
     PharmacyKey,
     StairsBadge,
-    StationKey,
-    MetroKey,
 }
 
 impl ItemKind {
@@ -66,8 +63,6 @@ pub struct ItemCatalog {
     pub starting_kit: Vec<Stack>,
     /// Deux exemplaires du premier donnent un exemplaire du second.
     pub recipe: (ItemKind, ItemKind),
-    pub loot: HashMap<String, Vec<Loot>>,
-    pub favor: Favor,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -76,21 +71,6 @@ pub struct ItemSpec {
     /// Santé rendue.
     #[serde(default)]
     pub heal: f32,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Loot {
-    /// Absent : le conteneur est vide.
-    pub stack: Option<Stack>,
-    pub weight: f32,
-}
-
-/// Ajustement discret des conteneurs : bornes du coefficient, puis réserve jugée confortable.
-#[derive(Clone, Debug, Deserialize)]
-pub struct Favor {
-    pub least: f32,
-    pub most: f32,
-    pub enough_ammunition: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,8 +170,8 @@ impl Inventory {
         self.slots.get(usize::from(slot)).copied().flatten()
     }
 
-    /// Arme suivante dans l'ordre des emplacements.
-    pub fn next_weapon(&self, current: WeaponKind) -> Option<WeaponKind> {
+    /// Arme voisine dans l'ordre des emplacements : 1 pour la suivante, -1 pour la précédente.
+    pub fn weapon_after(&self, current: WeaponKind, step: i32) -> Option<WeaponKind> {
         let held: Vec<_> = self
             .slots
             .iter()
@@ -199,7 +179,7 @@ impl Inventory {
             .filter_map(|stack| stack.item.weapon())
             .collect();
         let at = held.iter().position(|kind| *kind == current)?;
-        let next = held[(at + 1) % held.len()];
+        let next = held[(at as i32 + step).rem_euclid(held.len() as i32) as usize];
         (next != current).then_some(next)
     }
 
@@ -289,13 +269,13 @@ fn apply_requests(
             continue;
         }
         let feet = tuning.body.feet(transform.translation);
-        let in_hand = |stack: Stack| stack.item.weapon() == Some(weapon.kind);
+        let in_hand = |stack: Stack| stack.item.weapon().is_some_and(|kind| weapon.uses(kind));
         let outcome = match request.action {
             InventoryAction::Use(slot) => inventory.get(slot).map_or(Ok(()), |stack| {
                 let heal = catalog.items.get(&stack.item).map_or(0.0, |spec| spec.heal);
                 if let Some(kind) = stack.item.weapon() {
-                    if kind != weapon.kind && weapons.weapons.contains_key(&kind) {
-                        *weapon = Weapon::new(kind, stack.charge);
+                    if weapons.weapons.contains_key(&kind) {
+                        weapon.switch_to(kind);
                     }
                     Ok(())
                 } else if heal <= 0.0 {
@@ -393,44 +373,9 @@ fn combine(inventory: &mut Inventory, a: u8, b: u8, catalog: &ItemCatalog) -> Re
     Ok(())
 }
 
-/// Tire le contenu d'un conteneur, en favorisant légèrement ce qui manque au joueur.
-pub fn roll_loot(
-    table: &[Loot],
-    inventory: &Inventory,
-    health: &Health,
-    catalog: &ItemCatalog,
-    rng: &mut impl Rng,
-) -> Option<Stack> {
-    let favor = &catalog.favor;
-    let weights: Vec<f32> = table
-        .iter()
-        .map(|loot| {
-            let Some(stack) = loot.stack else {
-                return loot.weight;
-            };
-            let heal = catalog.items.get(&stack.item).map_or(0.0, |spec| spec.heal);
-            let comfort = if heal > 0.0 {
-                health.current / health.max
-            } else {
-                inventory.count(stack.item) as f32 / favor.enough_ammunition
-            };
-            loot.weight * favor.most.lerp(favor.least, comfort.clamp(0.0, 1.0))
-        })
-        .collect();
-    let mut draw = rng.random::<f32>() * weights.iter().sum::<f32>();
-    for (loot, weight) in table.iter().zip(&weights) {
-        draw -= weight;
-        if draw <= 0.0 {
-            return loot.stack;
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rng::GameRng;
 
     fn catalog() -> ItemCatalog {
         ron::from_str(include_str!("../../../../assets/data/main.items.ron")).unwrap()
@@ -488,39 +433,15 @@ mod tests {
     }
 
     #[test]
-    fn containers_favor_what_is_missing_within_bounds() {
+    fn weapons_cycle_both_ways() {
         let catalog = catalog();
-        let table = [
-            Loot {
-                stack: Some(stack(ItemKind::PistolAmmo, 4)),
-                weight: 1.0,
-            },
-            Loot {
-                stack: Some(stack(ItemKind::Bandage, 1)),
-                weight: 1.0,
-            },
-        ];
-        let share = |ammunition: u32, health: f32| {
-            let mut rng = GameRng::from_seed(3);
-            let inventory = Inventory::new(
-                8,
-                &[stack(ItemKind::PistolAmmo, ammunition.max(1))],
-                &catalog,
-            );
-            let health = Health {
-                current: health,
-                max: 100.0,
-            };
-            (0..2000)
-                .filter(|_| {
-                    roll_loot(&table, &inventory, &health, &catalog, &mut rng)
-                        .is_some_and(|s| s.item == ItemKind::PistolAmmo)
-                })
-                .count() as f32
-                / 2000.0
-        };
-        let (poor, rich) = (share(1, 100.0), share(60, 10.0));
-        assert!(poor > 0.6 && rich < 0.4, "{poor} contre {rich}");
-        assert!(poor < 0.85 && rich > 0.15, "l'aide doit rester bornée");
+        let kit = [stack(ItemKind::Pistol, 1), stack(ItemKind::Shotgun, 1)];
+        let both = Inventory::new(4, &kit, &catalog);
+        for step in [-1, 1] {
+            let other = both.weapon_after(WeaponKind::Pistol, step);
+            assert_eq!(other, Some(WeaponKind::Shotgun));
+        }
+        let alone = Inventory::new(4, &kit[..1], &catalog);
+        assert_eq!(alone.weapon_after(WeaponKind::Pistol, 1), None);
     }
 }

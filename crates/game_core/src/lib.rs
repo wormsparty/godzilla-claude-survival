@@ -5,12 +5,10 @@ use serde::{Deserialize, Serialize};
 
 pub mod combat;
 pub mod data;
-pub mod director;
 pub mod enemies;
 pub mod interaction;
 pub mod inventory;
 pub mod level;
-pub mod monster;
 pub mod navigation;
 pub mod player;
 pub mod rng;
@@ -52,8 +50,6 @@ impl Plugin for GameCorePlugin {
                 combat::CombatPlugin,
                 inventory::InventoryPlugin,
                 enemies::EnemiesPlugin,
-                monster::MonsterPlugin,
-                director::DirectorPlugin,
                 interaction::InteractionPlugin,
                 level::LevelPlugin,
                 save::SavePlugin,

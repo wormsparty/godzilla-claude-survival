@@ -19,7 +19,5 @@
     turn_slope: 3.5,
     // Inès est masquée sous la première distance, puis réapparaît au-delà de la seconde.
     hide_distance: (0.42, 0.52),
-    // Secousses du monstre. `intensity` : réglage de confort, 0 les supprime.
-    shake: (intensity: 1.0, degrees: 1.5, decay: 2.2, falloff: 45.0),
     recoil: (kick: 1.5, sideways: 0.45, rate: 30.0, recovery: 9.0),
 )

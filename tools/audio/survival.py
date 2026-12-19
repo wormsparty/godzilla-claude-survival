@@ -174,9 +174,9 @@ def sounds(folder):
         "door_unlock": (lambda r: place(0.6, (0.0, latch(r) * 0.5), (0.14, latch(r) * 0.6), (0.3, thud(r, 0.25, 190, 45, 0.7))), 0.6),
         "door_strike": (lambda r: thud(r, 0.5, 68, 13, 0.7), 0.8),
         "pickup": (lambda r: place(0.28, (0.0, noise(r, 0.16, 700, 3600) * swell(0.16, 0.03, 0.1) * 0.5), (0.1, latch(r) * 0.6)), 0.4),
-        "container": (lambda r: place(0.7, (0.0, latch(r)), (0.08, noise(r, 0.5, 250, 1500) * swell(0.5, 0.15, 0.25) * 0.5)), 0.5),
-        "heal": (lambda r: place(0.9, (0.0, noise(r, 0.35, 1400, 6500) * swell(0.35, 0.02, 0.1) * 0.7), (0.42, noise(r, 0.4, 500, 2600) * swell(0.4, 0.15, 0.2) * 0.6)), 0.4),
         # Sons retirés. Leur place reste prise, car le rang fixe la graine des suivants.
+        "retired_0": None,
+        "heal": (lambda r: place(0.9, (0.0, noise(r, 0.35, 1400, 6500) * swell(0.35, 0.02, 0.1) * 0.7), (0.42, noise(r, 0.4, 500, 2600) * swell(0.4, 0.15, 0.2) * 0.6)), 0.4),
         "retired_1": None,
         "retired_2": None,
         "retired_3": None,
@@ -190,6 +190,10 @@ def sounds(folder):
         "ambience": (ambience, 0.35),
         "menu_move": (lambda r: latch(r) * 0.5, 0.15),
         "menu_confirm": (lambda r: thud(r, 0.12, 220, 45, 0.5), 0.25),
+        # Os qui craque, puis un choc sourd et mouillé : ne se confond pas avec un coup au corps.
+        "headshot": (lambda r: place(0.42, (0.0, noise(r, 0.05, 1800, 7500) * swell(0.05, 0.001, 0.045)),
+                                     (0.004, thud(r, 0.3, 120, 26, 0.9) * 0.9),
+                                     (0.03, noise(r, 0.2, 350, 1700) * swell(0.2, 0.005, 0.18) * 0.45)), 0.85),
     }
 
 

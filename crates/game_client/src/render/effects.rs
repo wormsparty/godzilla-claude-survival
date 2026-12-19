@@ -3,7 +3,7 @@
 use std::f32::consts::PI;
 
 use bevy::prelude::*;
-use game_core::{AppState, combat::ShotFired};
+use game_core::{AppState, combat::ShotFired, enemies::Zone};
 
 use super::{InkMaterial, InkParams, InkStyle, StyleAssets, ink_material::HatchTexture};
 use crate::animation::{CharacterModel, WeaponMount};
@@ -37,37 +37,15 @@ struct EffectParts {
 }
 
 #[derive(Component)]
-pub struct Lifetime {
+struct Lifetime {
     left: f32,
     total: f32,
     shrink: bool,
 }
 
-impl Lifetime {
-    /// Rétrécit jusqu'à disparaître.
-    pub fn fading(seconds: f32) -> Self {
-        Self {
-            left: seconds,
-            total: seconds,
-            shrink: true,
-        }
-    }
-
-    pub fn lasting(seconds: f32) -> Self {
-        Self {
-            shrink: false,
-            ..Self::fading(seconds)
-        }
-    }
-}
-
 /// Morceau qui tombe en tournant.
 #[derive(Component)]
-pub struct Debris(pub Vec3);
-
-/// Trait ou boule qui file tout droit.
-#[derive(Component)]
-pub struct Gust(pub Vec3);
+struct Debris(Vec3);
 
 #[derive(Component)]
 struct BulletHole(u32);
@@ -116,7 +94,8 @@ fn show_shots(
         let muzzle = mounts
             .iter()
             .find(|(mount, held, _)| {
-                **held == WeaponMount::Gun(shot.weapon)
+                held.kind == shot.weapon
+                    && !held.stowed
                     && parents.iter_ancestors(*mount).any(|ancestor| {
                         models.get(ancestor).is_ok_and(|(_, model)| {
                             players.get(model.player).is_ok_and(|id| *id == shot.player)
@@ -165,7 +144,7 @@ fn show_shots(
             brief(0.06, false),
         ));
         // Une gerbe de plombs compte déjà beaucoup d'impacts.
-        let pieces = if shot.traces.len() > 1 { 3 } else { 7 };
+        let few = shot.traces.len() > 1;
         for (pellet, trace) in shot.traces.iter().enumerate() {
             let seed = seed + pellet as f32 * 0.7;
             let path = trace.end - muzzle;
@@ -189,6 +168,12 @@ fn show_shots(
             };
             let out = Quat::from_rotation_arc(Vec3::Z, impact.normal);
             let on_target = impact.target.is_some();
+            // Dans la tête, l'éclat est deux fois plus fourni.
+            let pieces = match (few, impact.zone) {
+                (true, _) => 3,
+                (false, Some(Zone::Head)) => 15,
+                (false, _) => 7,
+            };
             for piece in 0..pieces {
                 let angle = piece as f32 * 2.4 + seed;
                 let spread = Vec3::new(angle.cos(), angle.sin(), 0.0) * (0.5 + 0.13 * piece as f32);
@@ -232,15 +217,8 @@ fn show_shots(
     }
 }
 
-fn fly(
-    time: Res<Time>,
-    mut debris: Query<(&mut Debris, &mut Transform), Without<Gust>>,
-    mut gusts: Query<(&Gust, &mut Transform)>,
-) {
+fn fly(time: Res<Time>, mut debris: Query<(&mut Debris, &mut Transform)>) {
     let dt = time.delta_secs();
-    for (gust, mut transform) in &mut gusts {
-        transform.translation += gust.0 * dt;
-    }
     for (mut piece, mut transform) in &mut debris {
         piece.0.y -= 9.8 * dt;
         transform.translation += piece.0 * dt;

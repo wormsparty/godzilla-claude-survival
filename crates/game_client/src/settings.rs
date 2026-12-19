@@ -38,9 +38,7 @@ pub struct Settings {
     pub resolution: i32,
     /// Degrés ajoutés au champ de vision.
     pub field_of_view: i32,
-    pub camera_shake: i32,
     pub master_volume: i32,
-    pub music_volume: i32,
     pub effects_volume: i32,
     pub mouse_sensitivity: i32,
     pub stick_sensitivity: i32,
@@ -58,9 +56,7 @@ impl Default for Settings {
             vsync: true,
             resolution: 100,
             field_of_view: 0,
-            camera_shake: 100,
             master_volume: 100,
-            music_volume: 100,
             effects_volume: 100,
             mouse_sensitivity: 100,
             stick_sensitivity: 100,
@@ -101,9 +97,7 @@ impl Settings {
         for (value, (low, high)) in [
             (&mut self.resolution, (50, 100)),
             (&mut self.field_of_view, (-10, 20)),
-            (&mut self.camera_shake, (0, 100)),
             (&mut self.master_volume, (0, 100)),
-            (&mut self.music_volume, (0, 100)),
             (&mut self.effects_volume, (0, 100)),
             (&mut self.mouse_sensitivity, (10, 300)),
             (&mut self.stick_sensitivity, (10, 300)),
@@ -206,7 +200,7 @@ mod tests {
     #[test]
     fn settings_survive_a_round_trip() {
         let settings = Settings {
-            music_volume: 30,
+            effects_volume: 30,
             invert_y: true,
             ..default()
         };
@@ -216,9 +210,9 @@ mod tests {
 
     #[test]
     fn partial_or_absurd_files_stay_playable() {
-        let mut settings: Settings = ron::from_str("(resolution: 0, music_volume: 900)").unwrap();
+        let mut settings: Settings = ron::from_str("(resolution: 0, effects_volume: 900)").unwrap();
         settings.clamp();
-        assert_eq!((settings.resolution, settings.music_volume), (50, 100));
+        assert_eq!((settings.resolution, settings.effects_volume), (50, 100));
         assert!(settings.vsync && settings.fullscreen);
     }
 }

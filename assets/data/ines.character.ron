@@ -4,7 +4,7 @@
     surfaces: {
         "coat": 0.95, "trousers": 0.62, "boots": 0.3, "gloves": 0.32,
         "skin": 1.9, "hair": 0.26, "eyes": 2.2,
-        "gun_slide": 0.55, "gun_frame": 0.25,
+        "gun_slide": 0.55, "gun_frame": 0.25, "gun_stock": 0.9,
     },
     // Distance parcourue par cycle complet (deux pas) de chaque animation.
     strides: (walk: 1.27, jog: 4.1, sprint: 4.6),
@@ -18,7 +18,7 @@
     blend_rate: 12.0,
     // Part de l'animation d'esquive jouée pendant l'esquive.
     dodge_span: (0.04, 0.82),
-    recoil: (angle: 4.0, recovery: 14.0),
+    recoil: (angle: 4.0, shotgun_angle: 9.0, recovery: 11.0),
     // Buste penché vers l'avant, en degrés : blessée, critique, coup reçu.
     stoop: (9.0, 20.0, 30.0),
 )

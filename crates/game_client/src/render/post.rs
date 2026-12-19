@@ -15,7 +15,7 @@ use bevy::{
     transform::TransformSystems,
 };
 
-use super::{InkStyle, PaletteBlend, StyleAssets};
+use super::{InkStyle, StyleAssets};
 
 pub struct InkPostPlugin;
 
@@ -80,8 +80,7 @@ const EMPTY: Color = Color::LinearRgba(LinearRgba::new(2.0, 0.0, 0.0, 0.0));
 #[derive(Component, ExtractComponent, ShaderType, Clone, Copy, Default)]
 #[extract_app(RenderApp)]
 pub struct InkPost {
-    survival: [Vec4; 4],
-    monster: [Vec4; 4],
+    palette: [Vec4; 4],
     /// xyz = axe, w = demi-tangente du champ de vision.
     camera_right: Vec4,
     camera_up: Vec4,
@@ -93,8 +92,6 @@ pub struct InkPost {
     fog: Vec4,
     /// Épaisseur, irrégularité, distance des arêtes, trame.
     outline: Vec4,
-    /// Origine de la tache (UV), avancement, douceur.
-    stain: Vec4,
     /// Grain du papier, puis réserve.
     finish: Vec4,
 }
@@ -108,7 +105,6 @@ impl FullscreenMaterial for InkPost {
 fn update_ink_post(
     assets: Res<StyleAssets>,
     styles: Res<Assets<InkStyle>>,
-    blend: Res<PaletteBlend>,
     mut cameras: Query<(&Camera, &GlobalTransform, &Projection, &mut InkPost)>,
 ) {
     let Some(style) = styles.get(&assets.style) else {
@@ -124,8 +120,7 @@ fn update_ink_post(
         let pixel_scale = size.y as f32 / 1080.0;
 
         *post = InkPost {
-            survival: style.survival.to_vec4s(),
-            monster: style.monster.to_vec4s(),
+            palette: style.palette.to_vec4s(),
             camera_right: transform.right().extend(half_width),
             camera_up: transform.up().extend(half_height),
             camera_forward: transform.forward().extend(0.0),
@@ -146,49 +141,26 @@ fn update_ink_post(
                 style.outline.crease_distance,
                 style.finish.halftone_pixels,
             ),
-            stain: stain(&blend, camera, transform),
             finish: Vec4::new(style.finish.paper_grain, 0.0, 0.0, 0.0),
         };
     }
 }
 
-fn stain(blend: &PaletteBlend, camera: &Camera, transform: &GlobalTransform) -> Vec4 {
-    // Hors champ, l'encre entre par le bord le plus proche du monstre.
-    let origin = match camera.world_to_ndc(transform, blend.origin) {
-        Some(ndc) if ndc.z > 0.0 => Vec2::new(ndc.x, -ndc.y) * 0.5 + 0.5,
-        _ => Vec2::new(0.5, 1.2),
-    }
-    .clamp(Vec2::splat(-0.2), Vec2::splat(1.2));
-    let softness = if blend.receding { 0.9 } else { 0.012 };
-    // La tache doit être absente à 0 et couvrir tout l'écran à 1, quelle que soit sa douceur.
-    let front = (-(softness + 0.3)).lerp(2.7 + softness, blend.value);
-    Vec4::new(origin.x, origin.y, front, softness)
-}
-
 #[cfg(test)]
 mod tests {
-    use game_core::level::{BlockKind, LevelData};
+    use game_core::level::LevelData;
 
     use super::*;
 
     #[test]
-    fn no_level_can_overflow_the_small_grid() {
+    fn the_level_cannot_overflow_the_small_grid() {
         const ENTRIES: u32 = 16_384;
-        // Lampes torches, tir, explosion, et de la marge.
+        // Lampes torches, tir, et de la marge.
         const SPARE: usize = 8;
-        for text in [
-            include_str!("../../../../assets/levels/hospital.level.ron"),
-            include_str!("../../../../assets/levels/street.level.ron"),
-            include_str!("../../../../assets/levels/avenue.level.ron"),
-        ] {
-            let level: LevelData = ron::from_str(text).unwrap();
-            let street = level
-                .blocks
-                .iter()
-                .filter(|block| block.kind == BlockKind::StreetLamp);
-            // Au pire, chaque lampe touche toutes les tuiles.
-            let lights = (level.lamps.len() + street.count() + SPARE) as u32;
-            assert!(lights * SMALL_GRID_TILES <= ENTRIES, "{}", level.name);
-        }
+        let level: LevelData =
+            ron::from_str(include_str!("../../../../assets/levels/hospital.level.ron")).unwrap();
+        // Au pire, chaque lampe touche toutes les tuiles.
+        let lights = (level.lamps.len() + SPARE) as u32;
+        assert!(lights * SMALL_GRID_TILES <= ENTRIES);
     }
 }

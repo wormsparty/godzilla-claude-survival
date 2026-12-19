@@ -11,7 +11,6 @@ pub mod dev;
 pub mod input;
 pub mod level;
 pub mod loading;
-pub mod monster;
 pub mod platform;
 pub mod render;
 pub mod settings;
@@ -36,7 +35,6 @@ impl Plugin for GameClientPlugin {
                 input::ClientInputPlugin,
                 level::ClientLevelPlugin,
                 creatures::CreaturesPlugin,
-                monster::GiantPlugin,
                 ui::ClientUiPlugin,
                 dev::DevPlugin,
             ))

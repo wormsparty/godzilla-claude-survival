@@ -13,15 +13,13 @@
         "menu.loading": "Loading",
 
         "pause.heading": "Paused",
-        "pause.keys": "WASD Move   Shift Sprint   Space Dodge   RMB Aim   LMB Fire   R Reload\nE Interact   F Heal   Q Switch Weapon   L Flashlight   Tab Inventory",
+        "pause.keys": "WASD Move   Shift Sprint   Space Dodge   RMB Aim   LMB Fire   R Reload\nE Interact   F Heal   Wheel / Q Switch Weapon   L Flashlight   Tab Inventory",
         "options.heading": "Options",
         "options.fullscreen": "Fullscreen",
         "options.vsync": "V-Sync",
         "options.resolution": "Render Resolution",
         "options.fov": "Field of View",
-        "options.shake": "Camera Shake",
         "options.master": "Master Volume",
-        "options.music": "Music Volume",
         "options.effects": "Effects Volume",
         "options.mouse": "Mouse Sensitivity",
         "options.stick": "Stick Sensitivity",
@@ -32,8 +30,10 @@
         "options.off": "Off",
 
         "over.heading": "You Died",
-        "ending.heading": "End of Demo",
+        "ending.heading": "You Escaped",
         "ending.line": "Thanks for playing.",
+        "credits.heading": "Credits",
+        "credits.body": "Characters and animations\nBased on Universal Base Characters and Universal Animation Library 1 and 2 by Quaternius (CC0)\n\nGunshots\nThe Free Firearm Sound Library (CC0), Small pistol gunshot indoors by acidsnowflake (CC0)\n\nReload\nHandgun Reload Sound Effect by zer0_sol (CC0)\n\nEmpty magazine\nPistol Dry Fire (Bersa BP9CC 9x19) by Sophia O. Caldwell, industrialgradenerd.com\nLicensed under CC BY 4.0, trimmed and mixed\n\nFont\nNoto Sans by The Noto Project Authors (SIL OFL 1.1)\n\nMade with Bevy",
 
         "bag.title": "Inventory",
         "bag.in_hand": "Equipped",
@@ -48,11 +48,8 @@
         "hud.take": "E   Take {}",
         "hud.open": "E   Open",
         "hud.close": "E   Close",
-        "hud.search": "E   Search",
 
         "say.took": "{}",
-        "say.found": "{}",
-        "say.empty": "Empty",
         "say.full": "Inventory full",
         "say.unlocked": "Used {}",
         "say.locked": "Locked. {} required",
@@ -60,7 +57,6 @@
         "say.unbolted": "Unlocked",
         "say.used": "Used {}",
         "say.saved": "Checkpoint",
-        "say.unsafe": "Can't save now",
         "say.save_failed": "Save failed",
 
         "item.pistol": "Handgun",
@@ -81,9 +77,5 @@
         "item.pharmacy_key.about": "Unlocks the hospital pharmacy.",
         "item.stairs_badge": "Stairwell Keycard",
         "item.stairs_badge.about": "Unlocks the stairwell door.",
-        "item.station_key": "Station Key",
-        "item.station_key.about": "Unlocks the metro station on the seafront.",
-        "item.metro_key": "Metro Key",
-        "item.metro_key.about": "Unlocks the harbor metro entrance.",
     },
 )

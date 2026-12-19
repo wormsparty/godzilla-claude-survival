@@ -15,8 +15,9 @@ use bevy::{
 use bevy_asset_loader::prelude::*;
 use game_core::{
     AppState,
-    combat::{Aim, Health, ShotFired, Weapon, WeaponCatalog, WeaponKind},
+    combat::{Aim, Health, ShotFired, Switch, Weapon, WeaponCatalog, WeaponKind},
     data::RonAssetPlugin,
+    inventory::Inventory,
     player::{Condition, Dodge, Facing, Momentum, PlayerId, PlayerIntent, PlayerTuning, Vitals},
 };
 use serde::Deserialize;
@@ -54,6 +55,8 @@ pub struct CharacterAssets {
     body: Handle<Gltf>,
     #[asset(path = "models/pistol.glb")]
     pistol: Handle<Gltf>,
+    #[asset(path = "models/shotgun.glb")]
+    shotgun: Handle<Gltf>,
     #[asset(path = "data/ines.character.ron")]
     look: Handle<CharacterLook>,
 }
@@ -81,6 +84,10 @@ struct Gait {
 }
 
 impl CharacterLook {
+    fn surface(&self, name: &str) -> Option<(f32, f32)> {
+        self.surfaces.get(name).map(|brightness| (*brightness, 0.0))
+    }
+
     fn gait(&self, speed: f32, walk_speed: f32, sprint_speed: f32) -> Gait {
         let strides = &self.strides;
         let stride = speed / (self.cadence.base + self.cadence.per_speed * speed);
@@ -115,6 +122,7 @@ struct Cadence {
 #[derive(Clone, Debug, Deserialize)]
 struct ArmRecoil {
     angle: f32,
+    shotgun_angle: f32,
     recovery: f32,
 }
 
@@ -136,21 +144,26 @@ pub struct CharacterModel {
     lag: Option<f32>,
 }
 
-/// Objet tenu dans la main droite. Un seul est visible à la fois.
+/// Arme d'un joueur : dans sa main, ou rangée sur lui. Une seule des deux places est visible.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeaponMount {
-    Gun(WeaponKind),
+pub struct WeaponMount {
+    pub kind: WeaponKind,
+    pub stowed: bool,
 }
 
 impl WeaponMount {
     /// Bouche du canon dans le repère de l'arme.
     pub fn muzzle(self) -> Vec3 {
-        match self {
-            Self::Gun(WeaponKind::Shotgun) => Vec3::new(0.0, 0.052, -0.56),
-            _ => Vec3::new(0.0, 0.052, -0.155),
+        match self.kind {
+            WeaponKind::Shotgun => Vec3::new(0.0, 0.056, -0.575),
+            WeaponKind::Pistol => Vec3::new(0.0, 0.052, -0.155),
         }
     }
 }
+
+/// Garde-main du fusil, qui coulisse avec la main gauche.
+#[derive(Component)]
+struct Pump(Entity);
 
 #[derive(Component)]
 struct Rig {
@@ -165,6 +178,12 @@ struct Rig {
     reloading: f32,
     dodging: f32,
     recoil: f32,
+    /// 0 = pistolet en main, 1 = fusil.
+    long: f32,
+    /// Geste pour ranger ou sortir une arme.
+    stowing: f32,
+    /// Temps depuis le dernier coup de fusil, tant que la pompe n'est pas revenue.
+    pumping: Option<f32>,
     dying: f32,
     stoop: f32,
     /// Torsion des jambes par rapport au buste, en radians.
@@ -185,9 +204,48 @@ const LOWER_CLIPS: [&str; 7] = [
     "dodge",
     "death",
 ];
-const UPPER_CLIPS: [&str; 10] = [
-    "idle", "walk", "jog", "sprint", "aim", "aim_up", "aim_down", "reload", "dodge", "death",
+const UPPER_CLIPS: [&str; 18] = [
+    "idle",
+    "walk",
+    "jog",
+    "sprint",
+    "aim",
+    "aim_up",
+    "aim_down",
+    "reload",
+    "dodge",
+    "death",
+    "shotgun_carry",
+    "shotgun_aim",
+    "shotgun_aim_up",
+    "shotgun_aim_down",
+    "shotgun_reload",
+    "shotgun_pump",
+    "stow_pistol",
+    "stow_shotgun",
 ];
+/// Inclinaison des poses « haut » et « bas » du fusil, en degrés : `SHOTGUN_PITCH` dans `ines.py`.
+const SHOTGUN_PITCH: f32 = 60.0;
+
+/// Recul du garde-main, en mètres. Les instants sont ceux des mains dans `ines.py`.
+fn pump_offset(weapon: &Weapon, since_shot: Option<f32>, reload: f32, pump_seconds: f32) -> f32 {
+    const TRAVEL: f32 = 0.075;
+    let ease = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let pulled = match since_shot {
+        _ if weapon.is_reloading() => {
+            ease((reload - 0.84) / 0.04) * (1.0 - ease((reload - 0.88) / 0.05))
+        }
+        Some(elapsed) => {
+            let t = elapsed / pump_seconds;
+            ease((t - 0.32) / 0.2) * (1.0 - ease((t - 0.58) / 0.22))
+        }
+        None => 0.0,
+    };
+    pulled * TRAVEL
+}
 /// Groupes de masque : un nœud qui porte ce bit n'anime pas ces os.
 const UPPER_GROUP: u32 = 0;
 const LOWER_GROUP: u32 = 1;
@@ -250,7 +308,7 @@ fn assemble(
         &mut commands,
         &mut kit,
         ready.entity,
-        look,
+        |name| look.surface(name),
         &children,
         &materials_of,
     );
@@ -261,9 +319,13 @@ fn assemble(
             .iter_descendants(ready.entity)
             .find(|entity| names.get(*entity).is_ok_and(|n| n.as_str() == name))
     };
-    let (Some(pelvis), Some(waist), Some(weapon)) =
-        (named("pelvis"), named("spine_01"), named("weapon"))
-    else {
+    let (Some(pelvis), Some(waist), Some(hand), Some(holster), Some(sling)) = (
+        named("pelvis"),
+        named("spine_01"),
+        named("weapon"),
+        named("stow_pistol"),
+        named("stow_shotgun"),
+    ) else {
         error!("squelette d'Inès incomplet");
         return;
     };
@@ -322,6 +384,9 @@ fn assemble(
                 reloading: 0.0,
                 dodging: 0.0,
                 recoil: 0.0,
+                long: 0.0,
+                stowing: 0.0,
+                pumping: None,
                 dying: 0.0,
                 stoop: 0.0,
                 twist: 0.0,
@@ -330,64 +395,50 @@ fn assemble(
         break;
     }
 
-    if let Some(scene) = gltfs
-        .get(&assets.pistol)
-        .and_then(|g| g.default_scene.clone())
-    {
-        commands
-            .spawn((
-                WeaponMount::Gun(WeaponKind::Pistol),
-                Visibility::Hidden,
-                WorldAssetRoot(scene),
-                // L'axe Y de l'os suit le canon, Z est le haut. Le modèle pointe vers -Z.
-                Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-                ChildOf(weapon),
-            ))
-            .observe(dress_weapon);
+    for (kind, handle, place) in [
+        (WeaponKind::Pistol, &assets.pistol, holster),
+        (WeaponKind::Shotgun, &assets.shotgun, sling),
+    ] {
+        let Some(scene) = gltfs.get(handle).and_then(|g| g.default_scene.clone()) else {
+            error!("arme illisible : {kind:?}");
+            continue;
+        };
+        for (stowed, bone) in [(false, hand), (true, place)] {
+            commands
+                .spawn((
+                    WeaponMount { kind, stowed },
+                    Visibility::Hidden,
+                    WorldAssetRoot(scene.clone()),
+                    // L'axe Y de l'os suit le canon, Z est le haut. Le modèle pointe vers -Z.
+                    Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
+                    ChildOf(bone),
+                ))
+                .observe(dress_weapon);
+        }
     }
-    // Formes provisoires, dans le même repère que le pistolet : canon vers -Z, Y en haut.
-    let v = Vec3::new;
-    commands
-        .spawn((
-            WeaponMount::Gun(WeaponKind::Shotgun),
-            Visibility::Hidden,
-            Transform::from_rotation(Quat::from_rotation_x(FRAC_PI_2)),
-            ChildOf(weapon),
-        ))
-        .with_children(|held| {
-            for (at, size, brightness) in [
-                (v(0.0, 0.052, -0.27), v(0.03, 0.03, 0.58), 0.4),
-                (v(0.0, 0.018, -0.2), v(0.024, 0.024, 0.4), 0.25),
-                (v(0.0, 0.016, -0.22), v(0.046, 0.042, 0.17), 0.9),
-                (v(0.0, 0.036, 0.0), v(0.038, 0.065, 0.2), 0.3),
-                (v(0.0, -0.022, 0.025), v(0.03, 0.1, 0.05), 0.9),
-                (v(0.0, 0.0, 0.2), v(0.035, 0.085, 0.24), 0.9),
-            ] {
-                held.spawn((
-                    kit.cube(size),
-                    kit.ink(brightness, 0.0),
-                    Transform::from_translation(at),
-                ));
-            }
-        });
 }
 
+/// Les armes possédées se voient toutes : l'une en main, l'autre à la hanche ou dans le dos.
 fn show_held(
-    players: Query<&Weapon>,
+    players: Query<(&Weapon, &Inventory)>,
     models: Query<&CharacterModel>,
     parents: Query<&ChildOf>,
     mut mounts: Query<(Entity, &WeaponMount, &mut Visibility)>,
 ) {
     for (entity, mount, mut visibility) in &mut mounts {
-        let Some(weapon) = parents
+        let Some((weapon, inventory)) = parents
             .iter_ancestors(entity)
             .find_map(|parent| models.get(parent).ok())
             .and_then(|model| players.get(model.player).ok())
         else {
             continue;
         };
-        let held = WeaponMount::Gun(weapon.kind);
-        visibility.set_if_neq(if *mount == held {
+        let shown = if mount.kind == weapon.kind {
+            !mount.stowed
+        } else {
+            mount.stowed && inventory.find(mount.kind.item()).is_some()
+        };
+        visibility.set_if_neq(if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -402,26 +453,40 @@ fn dress_weapon(
     looks: Res<Assets<CharacterLook>>,
     mut kit: InkKit,
     children: Query<&Children>,
+    names: Query<&Name>,
     materials_of: Query<&GltfMaterialName>,
+    parents: Query<&ChildOf>,
+    models: Query<&CharacterModel>,
 ) {
+    let player = parents
+        .iter_ancestors(ready.entity)
+        .find_map(|parent| models.get(parent).ok())
+        .map(|model| model.player);
+    let pump = children
+        .iter_descendants(ready.entity)
+        .find(|part| names.get(*part).is_ok_and(|name| name.as_str() == "pump"));
+    if let (Some(player), Some(pump)) = (player, pump) {
+        commands.entity(pump).insert(Pump(player));
+    }
     if let Some(look) = looks.get(&assets.look) {
         dress(
             &mut commands,
             &mut kit,
             ready.entity,
-            look,
+            |name| look.surface(name),
             &children,
             &materials_of,
         );
     }
 }
 
-/// Remplace les matériaux du glTF par des matériaux encrés, hachurés selon les UV.
-fn dress(
+/// Remplace les matériaux du glTF par des matériaux encrés, hachurés selon les UV. `surface`
+/// donne la clarté et la lueur de chaque nom de matériau.
+pub fn dress(
     commands: &mut Commands,
     kit: &mut InkKit,
     root: Entity,
-    look: &CharacterLook,
+    surface: impl Fn(&str) -> Option<(f32, f32)>,
     children: &Query<&Children>,
     materials_of: &Query<&GltfMaterialName>,
 ) {
@@ -429,14 +494,14 @@ fn dress(
         let Ok(name) = materials_of.get(part) else {
             continue;
         };
-        let brightness = look.surfaces.get(&name.0).copied().unwrap_or_else(|| {
+        let (brightness, glow) = surface(&name.0).unwrap_or_else(|| {
             warn!("matériau sans clarté : {}", name.0);
-            1.0
+            (1.0, 0.0)
         });
         commands
             .entity(part)
             .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert(kit.skin(brightness));
+            .insert(kit.skin(brightness, glow));
     }
 }
 
@@ -463,6 +528,14 @@ fn animate(
         (&mut CharacterModel, &mut Transform),
         (Without<PlayerId>, Without<ShoulderCamera>),
     >,
+    mut pumps: Query<
+        (&Pump, &mut Transform),
+        (
+            Without<PlayerId>,
+            Without<ShoulderCamera>,
+            Without<CharacterModel>,
+        ),
+    >,
     mut rigs: Query<(&mut Rig, &mut AnimationPlayer)>,
     mut shots: MessageReader<ShotFired>,
     mut footsteps: MessageWriter<Footstep>,
@@ -479,13 +552,15 @@ fn animate(
         path.try_normalize()
     };
     for (mut model, mut transform) in &mut models {
-        let Ok((id, intent, facing, _, _, dodge, _, at, vitals, _)) = players.get(model.player)
+        let Ok((id, intent, facing, _, _, dodge, weapon, at, vitals, _)) =
+            players.get(model.player)
         else {
             continue;
         };
         // Le modèle regarde vers +Z.
         let flip = Quat::from_rotation_y(PI);
-        let aiming = intent.aiming && !dodge.is_active() && vitals.hands_free();
+        let aiming =
+            intent.aiming && !dodge.is_active() && vitals.hands_free() && !weapon.is_switching();
         if let Some(direction) = sight(id, at).filter(|_| aiming) {
             let goal = Facing(Facing::yaw_of(direction)).rotation();
             let mut lag = model.lag.unwrap_or_else(|| {
@@ -532,9 +607,20 @@ fn animate(
         rig.dodging
             .smooth_nudge(&f32::from(dodge.is_active()), look.blend_rate * 2.0, dt);
         rig.recoil.smooth_nudge(&0.0, look.recoil.recovery, dt);
+        let long = weapon.kind == WeaponKind::Shotgun;
+        let pump_seconds = rig.durations.get("shotgun_pump").copied().unwrap_or(0.7);
+        rig.pumping = rig
+            .pumping
+            .map(|elapsed| elapsed + dt)
+            .filter(|elapsed| *elapsed < pump_seconds && long && !weapon.is_reloading());
         if fired.contains(id) {
             rig.recoil = 1.0;
+            rig.pumping = long.then_some(0.0);
         }
+        // Le changement d'arme passe par un geste qui couvre la bascule d'une tenue à l'autre.
+        rig.stowing
+            .smooth_nudge(&f32::from(weapon.is_switching()), 18.0, dt);
+        rig.long.smooth_nudge(&f32::from(u8::from(long)), 18.0, dt);
 
         // En visant, les jambes s'orientent vers le déplacement, à reculons s'il le faut.
         // Sinon le corps entier se tourne : y mêler les jambes les ferait reculer à chaque demi-tour.
@@ -594,13 +680,27 @@ fn animate(
         let jog = jog * (1.0 - sprint);
         let standing = 1.0 - rig.moving;
         let gaze = sight(id, at).unwrap_or(intent.aim_direction.normalize_or(Vec3::NEG_Z));
-        let pitch = gaze.y.clamp(-1.0, 1.0).asin() / FRAC_PI_2;
+        let rise = gaze.y.clamp(-1.0, 1.0).asin();
+        let pitch = rise / FRAC_PI_2;
+        let tilt = (rise.to_degrees() / SHOTGUN_PITCH).clamp(-1.0, 1.0);
         let whole = (1.0 - rig.dodging) * (1.0 - rig.dying);
-        let hold = rig.armed * (1.0 - rig.reloading);
-        let free = (1.0 - rig.armed) * (1.0 - rig.reloading);
+        let (long, short) = (rig.long, 1.0 - rig.long);
+        let steady = (1.0 - rig.reloading) * (1.0 - rig.stowing);
+        let hold = rig.armed * steady;
+        let free = (1.0 - rig.armed) * steady;
+        // Pomper ne se montre qu'à plat : incliné, le geste ferait perdre la visée.
+        let pumping = f32::from(u8::from(rig.pumping.is_some())) * (1.0 - tilt.abs());
+        let shells = long * f32::from(u8::from(vitals.treatment.is_none()));
+        let stow_progress = match (weapon.switching, catalog.weapons.get(&weapon.kind)) {
+            (Some(Switch::Stow { elapsed, .. }), Some(spec)) => elapsed / spec.stow_seconds,
+            (Some(Switch::Draw { elapsed }), Some(spec)) => 1.0 - elapsed / spec.draw_seconds,
+            // Le geste s'efface par un fondu, arme en main.
+            _ => 0.0,
+        };
+        let stow = |kind| f32::from(u8::from(weapon.kind == kind)) * rig.stowing;
 
         let weight_of = |name: &str, upper: bool| {
-            let share = if upper { free } else { 1.0 };
+            let share = if upper { free * short } else { 1.0 };
             match name {
                 "idle" if upper => standing * share,
                 "idle" => standing * (1.0 - rig.armed),
@@ -608,10 +708,18 @@ fn animate(
                 "walk" => rig.moving * walk * share,
                 "jog" => rig.moving * jog * share,
                 "sprint" => rig.moving * sprint * share,
-                "aim" => hold * (1.0 - pitch.abs()),
-                "aim_up" => hold * pitch.max(0.0),
-                "aim_down" => hold * (-pitch).max(0.0),
-                "reload" => rig.reloading,
+                "aim" => hold * short * (1.0 - pitch.abs()),
+                "aim_up" => hold * short * pitch.max(0.0),
+                "aim_down" => hold * short * (-pitch).max(0.0),
+                "reload" => rig.reloading * (1.0 - shells),
+                "shotgun_carry" => free * long,
+                "shotgun_aim" => hold * long * (1.0 - tilt.abs()) * (1.0 - pumping),
+                "shotgun_aim_up" => hold * long * tilt.max(0.0),
+                "shotgun_aim_down" => hold * long * (-tilt).max(0.0),
+                "shotgun_pump" => hold * long * (1.0 - tilt.abs()) * pumping,
+                "shotgun_reload" => rig.reloading * shells,
+                "stow_pistol" => stow(WeaponKind::Pistol),
+                "stow_shotgun" => stow(WeaponKind::Shotgun),
                 _ => 0.0,
             }
         };
@@ -624,15 +732,29 @@ fn animate(
                     "walk" | "jog" | "sprint" => {
                         (weight_of(name, upper) * whole, rig.phase * duration)
                     }
-                    "reload" => (
+                    "reload" | "shotgun_reload" => (
                         weight_of(name, upper) * whole,
-                        reload_progress.min(1.0) * duration,
+                        reload_progress.min(0.999) * duration,
+                    ),
+                    "shotgun_pump" => (
+                        weight_of(name, upper) * whole,
+                        rig.pumping.unwrap_or(0.0).min(duration),
+                    ),
+                    "stow_pistol" | "stow_shotgun" => (
+                        weight_of(name, upper) * whole,
+                        stow_progress.clamp(0.0, 0.999) * duration,
                     ),
                     _ => (weight_of(name, upper) * whole, calm % duration),
                 };
                 if let Some(active) = animator.animation_mut(*index) {
                     active.set_weight(weight).set_seek_time(seek);
                 }
+            }
+        }
+        let pulled = pump_offset(weapon, rig.pumping, reload_progress, pump_seconds);
+        for (pump, mut transform) in &mut pumps {
+            if pump.0 == rig.player && transform.translation.z != pulled {
+                transform.translation.z = pulled;
             }
         }
     }
@@ -651,7 +773,8 @@ fn twist_waist(
         return;
     };
     for rig in &rigs {
-        let kick = (rig.stoop - rig.recoil * rig.armed * look.recoil.angle).to_radians();
+        let angle = look.recoil.angle.lerp(look.recoil.shotgun_angle, rig.long);
+        let kick = (rig.stoop - rig.recoil * rig.armed * angle).to_radians();
         let bend = |yaw: f32, pitch: f32| Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
         for (bone, turn) in [
             (rig.pelvis, bend(rig.twist, 0.0)),

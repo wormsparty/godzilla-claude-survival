@@ -318,6 +318,26 @@ fn show_ending(mut commands: Commands) {
     commands
         .entity(menu)
         .insert(DespawnOnExit(AppState::Ending));
+    // Crédits à droite de la liste : celui du son à vide est obligatoire, voir CREDITS.md.
+    commands
+        .spawn((
+            GlobalZIndex(21),
+            Node {
+                position_type: PositionType::Absolute,
+                right: percent(6),
+                width: percent(38),
+                height: percent(100),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                row_gap: px(14),
+                ..default()
+            },
+            DespawnOnExit(AppState::Ending),
+        ))
+        .with_children(|credits| {
+            credits.spawn((Localized("credits.heading"), text(34.0)));
+            credits.spawn((Localized("credits.body"), text(18.0)));
+        });
 }
 
 fn toggle_pause(

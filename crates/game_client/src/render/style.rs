@@ -5,10 +5,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 
 #[derive(Asset, TypePath, Clone, Debug, Deserialize)]
 pub struct InkStyle {
-    pub survival: Palette,
-    pub monster: Palette,
-    pub blend_in_seconds: f32,
-    pub blend_out_seconds: f32,
+    pub palette: Palette,
     pub tones: Tones,
     pub hatch: Hatch,
     pub outline: Outline,
@@ -109,17 +106,14 @@ mod tests {
         let style: InkStyle = ron::from_str(SHIPPED).unwrap();
         let b = style.tones.bands;
         assert!(0.0 < b.x && b.x < b.y && b.y < b.z);
-        assert!((0.3..=0.6).contains(&style.blend_in_seconds));
-        assert!((6.0..=10.0).contains(&style.blend_out_seconds));
     }
 
     #[test]
-    fn every_palette_goes_from_dark_to_light() {
+    fn the_palette_goes_from_dark_to_light() {
         let style: InkStyle = ron::from_str(SHIPPED).unwrap();
-        for palette in [style.survival, style.monster] {
-            let l = [palette.ink, palette.shade, palette.ambience, palette.light]
-                .map(|c| c.luminance());
-            assert!(l.is_sorted(), "luminances : {l:?}");
-        }
+        let palette = style.palette;
+        let l =
+            [palette.ink, palette.shade, palette.ambience, palette.light].map(|c| c.luminance());
+        assert!(l.is_sorted(), "luminances : {l:?}");
     }
 }
