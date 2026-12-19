@@ -1,6 +1,7 @@
 //! Raccourci pour poser des formes encrées, avec des matériaux partagés.
 
 use bevy::{
+    camera::primitives::MeshAabb,
     ecs::system::SystemParam,
     platform::collections::{HashMap, hash_map::Entry},
     prelude::*,
@@ -59,45 +60,95 @@ impl InkKit<'_> {
     }
 }
 
-/// Boîtes fixes fondues par matériau et par secteur.
+/// Formes fixes fondues en peu de maillages, par secteur ou par objet.
 ///
-/// Chaque lampe à ombres redessine six fois chaque entité : des centaines de petites boîtes
-/// coûtaient plus cher que tout le reste de l'image.
+/// Chaque vue d'ombre, six par lampe et une par cascade de la lune, redessine chaque entité : des
+/// centaines de petites boîtes coûtaient plus cher que tout le reste de l'image. Clarté et lueur
+/// passent dans la couleur des sommets, pour fondre aussi des matériaux différents.
 #[derive(Default)]
-pub struct InkBatch(HashMap<(AssetId<InkMaterial>, IVec2), (MeshMaterial3d<InkMaterial>, Mesh)>);
+pub struct InkBatch(HashMap<(AssetId<InkMaterial>, Sector), (MeshMaterial3d<InkMaterial>, Mesh)>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Sector {
+    Near(IVec2),
+    /// Sol, mer, plafond : à part, sinon le secteur de leur centre serait toujours à l'écran.
+    Vast,
+}
 
 impl InkBatch {
     /// Assez petit pour écarter les pièces hors champ, assez grand pour regrouper un meuble.
     const SECTOR: f32 = 8.0;
+    /// Demi-longueur au-delà de laquelle une forme déborde trop de son secteur.
+    const VAST: f32 = 30.0;
 
     pub fn add(&mut self, ink: &MeshMaterial3d<InkMaterial>, size: Vec3, at: Transform) {
         self.add_mesh(ink, Cuboid::from_size(size).mesh().build(), at);
     }
 
     pub fn add_mesh(&mut self, ink: &MeshMaterial3d<InkMaterial>, mesh: Mesh, at: Transform) {
-        let mesh = mesh.transformed_by(at);
-        let sector = (at.translation.xz() / Self::SECTOR).floor().as_ivec2();
-        match self.0.entry((ink.0.id(), sector)) {
-            Entry::Vacant(entry) => {
-                entry.insert((ink.clone(), mesh));
-            }
-            Entry::Occupied(mut entry) => {
-                if let Err(error) = entry.get_mut().1.merge(&mesh) {
-                    error!("décor incomplet : {error}");
-                }
-            }
-        }
+        let mut mesh = mesh.transformed_by(at);
+        // Hachures en espace objet : les UV ne servent pas, et une forme sans UV ne se fondrait
+        // pas avec les autres.
+        mesh.remove_attribute(Mesh::ATTRIBUTE_UV_0);
+        let vast = mesh
+            .get_aabb()
+            .is_some_and(|bounds| bounds.half_extents.max_element() > Self::VAST);
+        let sector = if vast {
+            Sector::Vast
+        } else {
+            Sector::Near((at.translation.xz() / Self::SECTOR).floor().as_ivec2())
+        };
+        join(&mut self.0, (ink.0.id(), sector), ink, mesh);
     }
 
+    /// Une entité par secteur.
     pub fn spawn(self, commands: &mut Commands, kit: &mut InkKit) {
-        for (ink, mesh) in self.0.into_values() {
+        for (ink, mesh) in self.bake(kit, |sector| sector) {
             commands.spawn((Mesh3d(kit.meshes.add(mesh)), ink, Transform::default()));
         }
     }
 
+    /// Un seul objet, donc sans découpe en secteurs.
     pub fn spawn_under(self, parent: &mut ChildSpawnerCommands, kit: &mut InkKit) {
-        for (ink, mesh) in self.0.into_values() {
+        for (ink, mesh) in self.bake(kit, |_| Sector::Vast) {
             parent.spawn((Mesh3d(kit.meshes.add(mesh)), ink, Transform::default()));
+        }
+    }
+
+    fn bake(
+        self,
+        kit: &mut InkKit,
+        group: impl Fn(Sector) -> Sector,
+    ) -> Vec<(MeshMaterial3d<InkMaterial>, Mesh)> {
+        let plain = kit.ink(1.0, 0.0);
+        let mut baked = HashMap::default();
+        for ((id, sector), (_, mut mesh)) in self.0 {
+            let (brightness, glow) = kit.materials.get(id).map_or((1.0, 0.0), |material| {
+                let params = &material.extension.params;
+                (params.brightness, params.glow)
+            });
+            let color = [brightness, glow, 0.0, 1.0];
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![color; mesh.count_vertices()]);
+            join(&mut baked, (plain.0.id(), group(sector)), &plain, mesh);
+        }
+        baked.into_values().collect()
+    }
+}
+
+fn join(
+    groups: &mut HashMap<(AssetId<InkMaterial>, Sector), (MeshMaterial3d<InkMaterial>, Mesh)>,
+    key: (AssetId<InkMaterial>, Sector),
+    ink: &MeshMaterial3d<InkMaterial>,
+    mesh: Mesh,
+) {
+    match groups.entry(key) {
+        Entry::Vacant(entry) => {
+            entry.insert((ink.clone(), mesh));
+        }
+        Entry::Occupied(mut entry) => {
+            if let Err(error) = entry.get_mut().1.merge(&mesh) {
+                error!("décor incomplet : {error}");
+            }
         }
     }
 }

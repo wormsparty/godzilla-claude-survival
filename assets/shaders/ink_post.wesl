@@ -103,11 +103,8 @@ fn halftone(tone: f32, pixel: vec2<f32>) -> f32 {
     return floor(tone) + smoothstep(d - 0.09, d + 0.09, radius) * step(0.02, f);
 }
 
-fn sky(direction: vec3<f32>, pixel: vec2<f32>) -> f32 {
-    let d = normalize(direction);
-    let angle = acos(clamp(dot(d, post.moon.xyz), -1.0, 1.0));
+fn sky(d: vec3<f32>, angle: f32, aa: f32, pixel: vec2<f32>) -> f32 {
     let radius = acos(post.moon.w);
-    let aa = max(fwidth(angle), 1e-5);
     let disk = smoothstep(radius + aa, radius - aa, angle);
 
     // Le ciel fonce vers le haut et le disque lunaire reste entouré d'un aplat net.
@@ -125,7 +122,6 @@ struct Edge {
 
 fn find_edge(center: Surface, pixel: vec2<f32>, size: vec2<f32>) -> Edge {
     var edge = Edge(0.0, INK);
-    if center.depth >= FAR { return edge; }
     // Le bruit suit la surface : l'épaisseur du trait ne frémit pas quand la caméra bouge.
     let wobble = noise3(center.position * (26.0 / max(center.depth, 1.0)) ) * 0.4
         + noise3(center.position * 1.7) * 0.6;
@@ -168,12 +164,16 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(screen));
     let pixel = in.position.xy;
     let center = surface(pixel, size);
-    let direction = ray(pixel, size);
+    // Une dérivée se calcule pour tous les pixels, donc hors du `if`.
+    let direction = normalize(ray(pixel, size));
+    let moon_angle = acos(clamp(dot(direction, post.moon.xyz), -1.0, 1.0));
+    let moon_aa = max(fwidth(moon_angle), 1e-5);
 
-    let sky_tone = sky(direction, pixel);
-    let edge = find_edge(center, pixel, size);
-    var tone = sky_tone;
-    if center.depth < FAR {
+    var tone = 0.0;
+    if center.depth >= FAR {
+        tone = sky(direction, moon_angle, moon_aa, pixel);
+    } else {
+        let edge = find_edge(center, pixel, size);
         tone = mix(center.tone, edge.tone, edge.strength);
         // Perspective atmosphérique par paliers, jointe par la trame.
         let haze = smoothstep(post.fog.x, post.fog.y, center.depth) * post.fog.z;
@@ -184,11 +184,17 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
     let aspect = vec2(size.x / size.y, 1.0);
     let uv = pixel / size;
-    let spread = distance(uv * aspect, post.stain.xy * aspect)
-        + (noise2(uv * aspect * 5.0) - 0.5) * 0.34
-        + (noise2(uv * aspect * 21.0) - 0.5) * 0.10;
-    let stain = smoothstep(post.stain.z + post.stain.w, post.stain.z - post.stain.w, spread);
-    var color = mix(palette(tone, false), palette(tone, true), stain);
+    var color: vec3<f32>;
+    // Le bruit retire au plus 0.22 à la distance : en deçà, la tache n'a atteint aucun pixel.
+    if post.stain.z + post.stain.w <= -0.22 {
+        color = palette(tone, false);
+    } else {
+        let spread = distance(uv * aspect, post.stain.xy * aspect)
+            + (noise2(uv * aspect * 5.0) - 0.5) * 0.34
+            + (noise2(uv * aspect * 21.0) - 0.5) * 0.10;
+        let stain = smoothstep(post.stain.z + post.stain.w, post.stain.z - post.stain.w, spread);
+        color = mix(palette(tone, false), palette(tone, true), stain);
+    }
 
     let grain = hash2(floor(pixel)) - 0.5 + (noise2(pixel * vec2(0.09, 0.35)) - 0.5);
     color *= 1.0 + grain * post.finish.x;

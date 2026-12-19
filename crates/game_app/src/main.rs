@@ -20,6 +20,7 @@ Options :
   --threads <n>              nombre maximal de fils d'exécution
   --screenshot <fichier>     enregistre une capture puis quitte
   --bench <images>           mesure le temps par image puis quitte
+  --settings <default|player>  avec player, mesure et captures suivent les options du joueur
   --phase <omen|arrival|rampage|retreat>
   --skip <secondes>          avance l'horloge du directeur
   --cycle <secondes>         passe à la phase suivante du monstre à cet intervalle
@@ -39,6 +40,8 @@ const MAX_THREADS: usize = 6;
 struct Arguments {
     seed: u64,
     threads: usize,
+    /// Suivre les options enregistrées même pour un essai automatique.
+    player_settings: bool,
     launch: LaunchOptions,
 }
 
@@ -55,7 +58,7 @@ fn main() -> ExitCode {
         || launch.screenshot.is_some()
         || launch.bench.is_some()
         || !launch.act.is_empty();
-    let settings = if scripted {
+    let settings = if scripted && !arguments.player_settings {
         Settings::for_script(launch.bench.is_none())
     } else {
         Settings::load()
@@ -88,6 +91,7 @@ fn main() -> ExitCode {
                         fit_canvas_to_parent: true,
                         mode: settings.window_mode(),
                         present_mode: settings.present_mode(),
+                        desired_maximum_frame_latency: settings.frame_latency(),
                         ..default()
                     }),
                     ..default()
@@ -111,6 +115,7 @@ fn main() -> ExitCode {
 fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
     let mut seed = 0;
     let mut threads = MAX_THREADS;
+    let mut player_settings = false;
     let mut launch = LaunchOptions::default();
     while let Some(name) = input.next() {
         let value = input
@@ -122,6 +127,13 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
             "--threads" => threads = number::<usize>(&name, &value)?.max(1),
             "--screenshot" => launch.screenshot = Some(PathBuf::from(value)),
             "--bench" => launch.bench = Some(number(&name, &value)?),
+            "--settings" => {
+                player_settings = match value.as_str() {
+                    "player" => true,
+                    "default" => false,
+                    _ => return Err(format!("options inconnues : {value}")),
+                };
+            }
             "--blend" => launch.blend = Some(number(&name, &value)?),
             "--cycle" => launch.cycle = Some(number::<f32>(&name, &value)?.max(0.1)),
             "--skip" => launch.skip = number::<f32>(&name, &value)?.max(0.0),
@@ -161,6 +173,7 @@ fn parse(mut input: impl Iterator<Item = String>) -> Result<Arguments, String> {
     Ok(Arguments {
         seed,
         threads,
+        player_settings,
         launch,
     })
 }

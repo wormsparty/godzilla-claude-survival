@@ -536,61 +536,58 @@ fn dress_doors(
             .entity(entity)
             .insert(Visibility::default())
             .with_children(|parent| {
+                let mut frame = InkBatch::default();
+                let lintel = Vec3::new(door.width + 0.15, 0.09, 0.26);
+                frame.add(&dark, lintel, Transform::from_xyz(0.0, HEIGHT + 0.06, 0.0));
                 for side in [-1.0, 1.0] {
-                    parent.spawn((
-                        kit.cube(Vec3::new(0.09, HEIGHT + 0.08, 0.26)),
-                        dark.clone(),
+                    frame.add(
+                        &dark,
+                        Vec3::new(0.09, HEIGHT + 0.08, 0.26),
                         Transform::from_xyz(side * (door.width / 2.0 + 0.03), HEIGHT / 2.0, 0.0),
-                    ));
+                    );
+                    // À part : son matériau change avec la serrure.
                     parent.spawn((
                         LockLight(entity),
+                        NotShadowCaster,
                         kit.cube(Vec3::new(0.07, 0.07, 0.03)),
                         dark.clone(),
                         Transform::from_xyz(door.width / 2.0 + 0.19, 1.25, side * 0.12),
                     ));
                 }
-                parent.spawn((
-                    kit.cube(Vec3::new(door.width + 0.15, 0.09, 0.26)),
-                    dark.clone(),
-                    Transform::from_xyz(0.0, HEIGHT + 0.06, 0.0),
-                ));
+                frame.spawn_under(parent, &mut kit);
+                let mut leaf = InkBatch::default();
+                let middle = width / 2.0;
+                for (size, at, ink) in [
+                    (
+                        Vec3::new(width, HEIGHT, 0.06),
+                        Vec3::new(middle, HEIGHT / 2.0, 0.0),
+                        &panel,
+                    ),
+                    (
+                        Vec3::new(0.2, 0.62, 0.075),
+                        Vec3::new(width * 0.76, 1.6, 0.0),
+                        &glass,
+                    ),
+                    (
+                        Vec3::new(width * 0.96, 0.24, 0.075),
+                        Vec3::new(middle, 0.16, 0.0),
+                        &dark,
+                    ),
+                    (
+                        Vec3::new(0.14, 0.04, 0.16),
+                        Vec3::new(width - 0.12, 1.04, 0.0),
+                        &dark,
+                    ),
+                ] {
+                    leaf.add(ink, size, Transform::from_translation(at));
+                }
                 parent
                     .spawn((
                         Leaf(entity),
                         Transform::from_xyz(-width / 2.0, 0.0, 0.0),
                         Visibility::default(),
                     ))
-                    .with_children(|leaf| {
-                        let middle = width / 2.0;
-                        for (size, at, ink) in [
-                            (
-                                Vec3::new(width, HEIGHT, 0.06),
-                                Vec3::new(middle, HEIGHT / 2.0, 0.0),
-                                &panel,
-                            ),
-                            (
-                                Vec3::new(0.2, 0.62, 0.075),
-                                Vec3::new(width * 0.76, 1.6, 0.0),
-                                &glass,
-                            ),
-                            (
-                                Vec3::new(width * 0.96, 0.24, 0.075),
-                                Vec3::new(middle, 0.16, 0.0),
-                                &dark,
-                            ),
-                            (
-                                Vec3::new(0.14, 0.04, 0.16),
-                                Vec3::new(width - 0.12, 1.04, 0.0),
-                                &dark,
-                            ),
-                        ] {
-                            leaf.spawn((
-                                kit.cube(size),
-                                ink.clone(),
-                                Transform::from_translation(at),
-                            ));
-                        }
-                    });
+                    .with_children(|hinge| leaf.spawn_under(hinge, &mut kit));
             });
     }
 }
@@ -677,13 +674,15 @@ fn dress_pickups(
             .entity(entity)
             .insert(Visibility::default())
             .with_children(|parent| {
+                let mut batch = InkBatch::default();
                 for (at, size, brightness) in parts {
-                    parent.spawn((
-                        kit.cube(*size),
-                        kit.ink(*brightness, 0.12),
+                    batch.add(
+                        &kit.ink(*brightness, 0.12),
+                        *size,
                         Transform::from_translation(*at).with_rotation(Quat::from_rotation_y(0.4)),
-                    ));
+                    );
                 }
+                batch.spawn_under(parent, &mut kit);
                 parent.spawn((
                     Beacon,
                     NotShadowCaster,
@@ -718,13 +717,12 @@ fn build(
         .entity(entity)
         .insert(Visibility::default())
         .with_children(|parent| {
+            let mut batch = InkBatch::default();
             for (at, size, brightness, glow) in parts {
-                parent.spawn((
-                    kit.cube(*size),
-                    kit.ink(*brightness, *glow),
-                    Transform::from_translation(*at),
-                ));
+                let ink = kit.ink(*brightness, *glow);
+                batch.add(&ink, *size, Transform::from_translation(*at));
             }
+            batch.spawn_under(parent, kit);
         });
 }
 
@@ -749,20 +747,20 @@ fn dress_furniture(
                 (v(0.0, 0.72, -s.z / 2.0), v(s.x - 0.1, 0.28, 0.01), 0.1, 0.0),
             ],
         );
-        let (front, handle) = (
-            kit.cube(v(s.x - 0.08, 0.3, 0.03)),
-            kit.cube(v(0.2, 0.03, 0.03)),
-        );
         let (pale, dark) = (kit.ink(1.3, 0.0), kit.ink(0.2, 0.0));
         // Caisse derrière la façade. Fermée, elle disparaît dans le corps du meuble.
         let side = s.x / 2.0 - 0.07;
-        let tray = [
-            (v(0.0, -0.11, 0.15), v(s.x - 0.12, 0.02, 0.3)),
-            (v(-side, -0.02, 0.15), v(0.02, 0.2, 0.3)),
-            (v(side, -0.02, 0.15), v(0.02, 0.2, 0.3)),
-        ]
-        .map(|(at, size)| (kit.cube(size), Transform::from_translation(at)));
         let wood = kit.ink(0.8, 0.0);
+        let mut drawer = InkBatch::default();
+        for (at, size, ink) in [
+            (Vec3::ZERO, v(s.x - 0.08, 0.3, 0.03), &pale),
+            (v(0.0, 0.0, -0.03), v(0.2, 0.03, 0.03), &dark),
+            (v(0.0, -0.11, 0.15), v(s.x - 0.12, 0.02, 0.3), &wood),
+            (v(-side, -0.02, 0.15), v(0.02, 0.2, 0.3), &wood),
+            (v(side, -0.02, 0.15), v(0.02, 0.2, 0.3), &wood),
+        ] {
+            drawer.add(ink, size, Transform::from_translation(at));
+        }
         commands.entity(entity).with_children(|parent| {
             parent
                 .spawn((
@@ -770,13 +768,7 @@ fn dress_furniture(
                     Transform::from_xyz(0.0, 0.72, -s.z / 2.0),
                     Visibility::default(),
                 ))
-                .with_children(|drawer| {
-                    drawer.spawn((front, pale, Transform::default()));
-                    drawer.spawn((handle, dark, Transform::from_xyz(0.0, 0.0, -0.03)));
-                    for (mesh, at) in tray {
-                        drawer.spawn((mesh, wood.clone(), at));
-                    }
-                });
+                .with_children(|parent| drawer.spawn_under(parent, &mut kit));
         });
     }
 }
@@ -790,9 +782,12 @@ fn open_containers(
     for (drawer, mut transform) in &mut drawers {
         let open = containers.get(drawer.0).is_ok_and(|c| c.opened);
         let goal = -Container::SIZE.z / 2.0 - if open { 0.24 } else { 0.0 };
-        transform
-            .translation
-            .z
-            .smooth_nudge(&goal, 9.0, time.delta_secs());
+        // Écrire dans `Transform` renvoie le meuble à la carte graphique : seulement s'il bouge.
+        if (transform.translation.z - goal).abs() > 0.0005 {
+            transform
+                .translation
+                .z
+                .smooth_nudge(&goal, 9.0, time.delta_secs());
+        }
     }
 }

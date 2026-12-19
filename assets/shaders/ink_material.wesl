@@ -34,7 +34,7 @@ fn reach(to_light: vec3<f32>, inverse_square_range: f32) -> f32 {
     return x * x;
 }
 
-fn lighting(position: vec4<f32>, normal: vec3<f32>, frag_coord: vec2<f32>) -> f32 {
+fn lighting(position: vec4<f32>, normal: vec3<f32>, frag_coord: vec2<f32>, own: vec2<f32>) -> f32 {
     let view_z = (view.view_from_world * position).z;
     var total = ink.ambient + ink.sky_ambient * (normal.y * 0.5 + 0.5);
 
@@ -76,7 +76,7 @@ fn lighting(position: vec4<f32>, normal: vec3<f32>, frag_coord: vec2<f32>) -> f3
         }
         total += amount;
     }
-    return total * ink.brightness + ink.glow;
+    return total * own.x + own.y;
 }
 
 // Coordonnées 0 à 3 : partie entière = ton, partie fractionnaire = position dans la bande.
@@ -144,7 +144,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let threshold = surface_hatch(in, local_normal, local);
     let softness = clamp(fwidth(threshold) * 0.7, 0.02, 0.25);
 
-    let band = to_bands(lighting(in.world_position, normal, in.position.xy));
+    // Clarté et lueur. Les décors fondus par `InkBatch` les portent dans leurs sommets ; un
+    // personnage peut avoir ses propres couleurs, sans rapport.
+    var own = vec2(ink.brightness, ink.glow);
+@if(VERTEX_COLORS) {
+    if ink.hatch_from_uv < 0.5 { own = vec2(own.x * in.color.r, own.y + in.color.g); }
+}
+    let band = to_bands(lighting(in.world_position, normal, in.position.xy, own));
     let level = floor(band);
     // Les traits du ton inférieur envahissent le bas de chaque bande.
     let darkness = 1.0 - smoothstep(0.0, ink.hatch_width, fract(band));

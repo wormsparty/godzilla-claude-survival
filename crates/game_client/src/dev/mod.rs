@@ -209,8 +209,11 @@ fn benchmark(
     if samples.len() as u32 == count {
         samples.sort_by(f32::total_cmp);
         let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+        let median = samples[samples.len() / 2];
         let p99 = samples[samples.len() * 99 / 100];
         info!("{count} images : moyenne {mean:.2} ms, 99e centile {p99:.2} ms");
+        let late = samples.iter().filter(|&&ms| ms > 1.5 * median).count();
+        info!("médiane {median:.2} ms, images en retard {late}");
         // Le temps par image dépend aussi du compositeur : seul le temps GPU juge le rendu.
         let mut passes: Vec<(&str, f64)> = diagnostics
             .iter()

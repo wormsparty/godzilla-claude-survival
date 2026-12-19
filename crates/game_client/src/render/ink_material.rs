@@ -98,7 +98,8 @@ impl MaterialExtension for InkExtension {
     }
 
     fn enable_prepass() -> bool {
-        // Profondeur et normale sont écrites par la passe principale.
-        false
+        // Profondeur seule, voir `DepthPrepass` dans `post.rs`. Celle que lit `InkPost`, avec la
+        // normale, reste écrite par la passe principale.
+        true
     }
 }

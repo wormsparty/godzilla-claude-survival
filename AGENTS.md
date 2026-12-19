@@ -180,7 +180,9 @@ Rendu et audio **lisent** `MonsterPhase` et ne la modifient jamais. `loading.rs`
 - **Sauvegarde** : zones `checkpoints` du niveau, actives au premier passage si aucun ennemi ne traque le joueur. Une seule sauvegarde, stockée derrière `SaveSlot` (fichier `ressac/partie.ron` sur desktop, mémoire sur le web jusqu'à M9).
 - **Niveaux** : `assets/levels/*.level.ron`. `game_core` pose la simulation, `game_client/src/level` l'habille. Le champ `next` enchaîne les niveaux : hôpital, rue, avenue. `Passage` transporte santé, sac, blessures de Ressac et mémoire du directeur.
 - **Ennemis provisoires** : formes articulées par code (`creatures/`).
-- **Décors fixes** : toujours passer par `InkBatch`, qui les fond par matériau et par secteur. Une lampe à ombres redessine six fois chaque entité, seules les deux plus proches calculent la leur.
+- **Formes fixes entre elles** (décor, porte, objet, articulation d'un ennemi) : toujours passer par `InkBatch`, qui les fond par secteur ou par objet. Clarté et lueur vont dans la couleur des sommets. Une pièce dont le matériau change reste à part. Chaque vue d'ombre redessine chaque entité, même hors du cône de vision : la lune voit tout l'étage, une lampe compte six vues, et seules les deux plus proches calculent la leur.
+- **Surfaces cachées** : `DepthPrepass` évite d'éclairer et de hachurer ce qu'un mur masque.
+- **Synchronisation verticale** : `Fifo` avec 3 images d'avance (`Settings::frame_latency`). Avec 2, la cadence tombait par périodes de 144 à 90-110 images/s sans que la carte graphique soit chargée.
 - **Performance** : `main.rs` retire `INDIRECT_FIRST_INSTANCE` (tri des objets sur le processeur, plus rapide ici, à réévaluer au-delà de quelques milliers d'objets) et limite à 6 fils (`MAX_THREADS`). Ne pas revenir dessus sans mesurer.
 
 ### Monstre et directeur
@@ -243,6 +245,8 @@ Un jalon est terminé quand ses critères sont **vérifiés en lançant le jeu**
 - [ ] **Molette pour changer d'arme :** haut et bas pour l'arme précédente et suivante. Q n'est pas intuitif. `swap_weapon` et `next_weapon` ne vont que dans un sens, il faut aussi l'arme précédente.
 - [ ] **Tenue du fusil à pompe :** crosse appuyée fermement sur l'épaule pour encaisser le recul, arme à hauteur d'yeux, à deux mains. `ines.py` n'exporte que des animations de pistolet, que le fusil reprend à bout de bras. Il lui faut ses propres poses, y compris visée haute et basse, tir et rechargement.
 - [ ] **Animation de changement d'arme :** ranger l'une, sortir l'autre. Aujourd'hui `swap` (`combat/mod.rs`) est instantané. La durée va dans `assets/data/`, la simulation la connaît et empêche de tirer pendant ce temps.
+- [ ] **Portes :** Les portes n'ont pas de collision. Bien que ça soit pratique pour éviter d'être coincé, passer au travers est trop étrange. Soit ajouter de la collision, soit imaginer ouvrir la porte jusque contre le mur pour éviter les problèmes
+- [ ] **Collectibles :** Retirer les tiroirs. De façon générale, les collectibles doivent être identifiables d'un coup d'oeil plutôt que fouiller le décors, sauf lorsque c'est évident. Les collectibles n'ont pas besoin d'avoir un indicateur au-dessus : on peut profiter de l'aspect monochrome pour colorer différent les collectibles (comment?)
 
 ### [ ] M3 : Survie
 **Critère :** économiser ses munitions est un vrai choix dans l'étage d'hôpital provisoire.
@@ -275,6 +279,7 @@ Trois phases, destruction de l'arène, marques des blessures passées, fin et g�
 
 ### Plus tard
 - **M9, web :** `.github/workflows/pages.yml` publie déjà sur GitHub Pages à chaque commit sur `main`. Restent : sauvegarde dans le navigateur, chargement progressif, mesures en WebGL2.
+- **Contrôles mobiles** (demandé par l'utilisateur le 2026-12-19) : jouer au doigt, déplacement, regard, visée, tir et actions à l'écran. Ils alimentent `PlayerIntent`, comme le clavier et la manette.
 - **M10, coop P2P :** réplication, salon, reconnexion, réanimation, équilibrage à deux.
 
 ## 9. Vérification
@@ -298,6 +303,7 @@ cargo wasm                       vérifie game_core et game_client en WASM
 | `--seed <n>`, `--threads <n>`, `--size <l,h>` | Graine, fils, taille de fenêtre |
 | `--screenshot <fichier>`, `--frames <n,écart>` | Capture, captures successives |
 | `--bench <images>` | Mesures, dont le temps GPU par passe |
+| `--settings player` | Mesure avec les options du joueur : plein écran, synchronisation verticale |
 | `--act <actions>` | Pilote automatique par les vraies entrées : `aim`, `fire`, `turn`, `nod` (caméra haut et bas), `confirm` (valide les menus)... |
 | `--look <droite,haut>`, `--spawn <x,z>` | Regard et position de départ |
 | `--camera-offset <x,y,z>` | Vue extérieure fixée sur Inès, salle de test |
@@ -311,7 +317,7 @@ cargo wasm                       vérifie game_core et game_client en WASM
 - Musique en jeu : `cargo dev -- --scene style --cycle 8`
 
 **À savoir**
-- `--bench` : lancer seul et répéter. Une moyenne de 16,67 ms signifie que le compositeur a bridé la cadence.
+- `--bench` : lancer seul et répéter. Une moyenne de 16,67 ms signifie que le compositeur a bridé la cadence. Il coupe la synchronisation verticale : pour une cadence ressentie trop basse, ajouter `--settings player` et regarder les images en retard.
 - Essayer des réglages sans toucher au dépôt : pointer `BEVY_ASSET_ROOT` vers un dossier contenant une copie de `assets/`.
 - Avec `--scene`, la sauvegarde reste en mémoire. Sinon, changer `XDG_DATA_HOME` l'isole pendant un essai.
 - Reproduire les limites du web en natif : `WGPU_SETTINGS_PRIO=webgl2`.

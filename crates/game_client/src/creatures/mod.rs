@@ -5,6 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::{
     asset::RenderAssetUsages,
+    ecs::entity::EntityHashMap,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
@@ -15,7 +16,7 @@ use game_core::{
     player::Facing,
 };
 
-use crate::render::{InkCamera, InkKit, InkMaterial};
+use crate::render::{InkBatch, InkCamera, InkKit, InkMaterial};
 
 pub struct CreaturesPlugin;
 
@@ -71,6 +72,9 @@ type Ink = MeshMaterial3d<InkMaterial>;
 struct Builder<'a, 'w, 's, 'k> {
     commands: &'a mut Commands<'w, 's>,
     kit: &'a mut InkKit<'k>,
+    /// Formes de chaque articulation, fondues ensemble : un Noyé en compte une cinquantaine, et
+    /// chaque vue d'ombre redessinait chacune.
+    shapes: EntityHashMap<InkBatch>,
 }
 
 impl Builder<'_, '_, '_, '_> {
@@ -87,22 +91,17 @@ impl Builder<'_, '_, '_, '_> {
     /// Tronc de cône entre deux points, terminé par une boule.
     fn limb(&mut self, parent: Entity, ink: &Ink, from: (Vec3, f32), to: (Vec3, f32)) {
         let path = to.0 - from.0;
-        let mesh = self.kit.meshes.add(
-            ConicalFrustum {
-                radius_bottom: from.1,
-                radius_top: to.1,
-                height: path.length(),
-            }
-            .mesh()
-            .resolution(10),
-        );
-        self.commands.spawn((
-            Mesh3d(mesh),
-            ink.clone(),
-            Transform::from_translation((from.0 + to.0) / 2.0)
-                .with_rotation(Quat::from_rotation_arc(Vec3::Y, path.normalize_or(Vec3::Y))),
-            ChildOf(parent),
-        ));
+        let mesh = ConicalFrustum {
+            radius_bottom: from.1,
+            radius_top: to.1,
+            height: path.length(),
+        }
+        .mesh()
+        .resolution(10)
+        .build();
+        let at = Transform::from_translation((from.0 + to.0) / 2.0)
+            .with_rotation(Quat::from_rotation_arc(Vec3::Y, path.normalize_or(Vec3::Y)));
+        self.add(parent, ink, mesh, at);
         self.blob(parent, ink, to.0, Vec3::splat(to.1));
     }
 
@@ -139,22 +138,28 @@ impl Builder<'_, '_, '_, '_> {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_indices(Indices::U32(indices));
         mesh.compute_smooth_normals();
-        self.commands.spawn((
-            Mesh3d(self.kit.meshes.add(mesh)),
-            ink.clone(),
-            Transform::default(),
-            ChildOf(parent),
-        ));
+        self.add(parent, ink, mesh, Transform::default());
     }
 
     fn blob(&mut self, parent: Entity, ink: &Ink, at: Vec3, size: Vec3) {
-        let mesh = self.kit.meshes.add(Sphere::new(1.0).mesh().uv(14, 9));
-        self.commands.spawn((
-            Mesh3d(mesh),
-            ink.clone(),
-            Transform::from_translation(at).with_scale(size),
-            ChildOf(parent),
-        ));
+        let mesh = Sphere::new(1.0).mesh().uv(14, 9);
+        let at = Transform::from_translation(at).with_scale(size);
+        self.add(parent, ink, mesh, at);
+    }
+
+    fn add(&mut self, joint: Entity, ink: &Ink, mesh: Mesh, at: Transform) {
+        self.shapes
+            .entry(joint)
+            .or_default()
+            .add_mesh(ink, mesh, at);
+    }
+
+    fn finish(self) {
+        for (joint, shapes) in self.shapes {
+            self.commands
+                .entity(joint)
+                .with_children(|parent| shapes.spawn_under(parent, self.kit));
+        }
     }
 }
 
@@ -196,11 +201,13 @@ fn dress(
         let mut builder = Builder {
             commands: &mut commands,
             kit: &mut kit,
+            shapes: default(),
         };
         let joints = match enemy.0 {
             EnemyKind::Drowned => drowned(&mut builder, root),
             EnemyKind::Crawler => crawler(&mut builder, root),
         };
+        builder.finish();
         commands.entity(root).insert(Creature {
             enemy: entity,
             joints,

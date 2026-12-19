@@ -5,6 +5,7 @@ use bevy::{
     camera::Hdr,
     core_pipeline::{
         fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin},
+        prepass::DepthPrepass,
         tonemapping::{DebandDither, Tonemapping},
     },
     light::cluster::{ClusterConfig, ClusterZConfig, GlobalClusterSettings},
@@ -42,6 +43,9 @@ impl Plugin for InkPostPlugin {
     Msaa = Msaa::Off,
     Tonemapping = Tonemapping::None,
     DebandDither = DebandDither::Disabled,
+    // La profondeur d'abord : sans elle, les pièces cachées derrière un mur sont éclairées et
+    // hachurées pour rien.
+    DepthPrepass,
     Smaa = Smaa { preset: SmaaPreset::High },
     InkPost
 )]

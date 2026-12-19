@@ -1,5 +1,7 @@
 //! Options du joueur : affichage, son, commandes. Enregistrées à part de la partie.
 
+use std::num::NonZeroU32;
+
 use bevy::{
     prelude::*,
     window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode},
@@ -120,10 +122,17 @@ impl Settings {
 
     pub fn present_mode(&self) -> PresentMode {
         if self.vsync {
-            PresentMode::AutoVsync
+            PresentMode::Fifo
         } else {
             PresentMode::AutoNoVsync
         }
+    }
+
+    /// Images d'avance confiées à l'écran. Avec les 2 d'origine, la synchronisation ratait par
+    /// périodes un rafraîchissement sur trois : 90 à 110 images/s au lieu de 144, carte graphique
+    /// à moitié libre.
+    pub fn frame_latency(&self) -> Option<NonZeroU32> {
+        NonZeroU32::new(if self.vsync { 3 } else { 2 })
     }
 
     /// Multiplicateurs du regard : droite, haut.
@@ -154,6 +163,9 @@ fn apply_window(settings: Res<Settings>, mut windows: Query<&mut Window, With<Pr
         }
         if window.present_mode != settings.present_mode() {
             window.present_mode = settings.present_mode();
+        }
+        if window.desired_maximum_frame_latency != settings.frame_latency() {
+            window.desired_maximum_frame_latency = settings.frame_latency();
         }
     }
 }
