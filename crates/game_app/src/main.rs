@@ -24,7 +24,8 @@ Options :
   --camera-offset <x,y,z>    décale la caméra de la scène
   --frames <n,écart>         plusieurs captures, espacées de ce nombre d'images
   --act <a,b,...>            tient des actions : forward back left right aim fire reload sprint dodge
-                             interact heal lamp swap swaps inventory pause turn nod ; confirm valide les menus
+                             interact heal lamp swap swaps inventory pause turn nod ; confirm valide les menus,
+                             touch montre les commandes tactiles
   --look <droite,haut>       oriente la caméra d'épaule, en degrés
   --spawn <x,z>              place le joueur
   --size <largeur,hauteur>   fenêtre de cette taille, par exemple 3440,1440";

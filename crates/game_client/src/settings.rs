@@ -42,6 +42,7 @@ pub struct Settings {
     pub effects_volume: i32,
     pub mouse_sensitivity: i32,
     pub stick_sensitivity: i32,
+    pub touch_sensitivity: i32,
     pub invert_y: bool,
     pub show_fps: bool,
     /// Faux pour un essai automatique : il ne doit pas toucher aux options du joueur.
@@ -60,6 +61,7 @@ impl Default for Settings {
             effects_volume: 100,
             mouse_sensitivity: 100,
             stick_sensitivity: 100,
+            touch_sensitivity: 100,
             invert_y: false,
             show_fps: false,
             kept: false,
@@ -76,11 +78,19 @@ impl Settings {
                     .inspect_err(|error| warn!("options illisibles : {error}"))
                     .ok()
             })
-            .unwrap_or_default();
+            .unwrap_or_else(Self::first_run);
         settings.kept = true;
         settings.fullscreen &= !WEB;
         settings.clamp();
         settings
+    }
+
+    /// Un téléphone a plus de pixels qu'un écran de bureau pour une puce bien plus faible.
+    fn first_run() -> Self {
+        Self {
+            resolution: if platform::is_handheld() { 60 } else { 100 },
+            ..default()
+        }
     }
 
     /// Réglages fixes et fenêtre ordinaire, pour les captures et les mesures.
@@ -101,6 +111,7 @@ impl Settings {
             (&mut self.effects_volume, (0, 100)),
             (&mut self.mouse_sensitivity, (10, 300)),
             (&mut self.stick_sensitivity, (10, 300)),
+            (&mut self.touch_sensitivity, (10, 300)),
         ] {
             *value = (*value).clamp(low, high);
         }

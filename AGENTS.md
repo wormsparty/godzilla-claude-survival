@@ -16,7 +16,7 @@ Survival horror en 3D, à la troisième personne par-dessus l'épaule. **Inès**
 
 - **Hôpital seul, sans monstre géant** (2026-12-19) : après avoir rejoué, il n'a pas aimé la ruelle avec le monstre et trouve l'hôpital très bien. Ressac, les rues, le directeur, le vermillon et la synthwave ont été retirés. Le code reste dans l'historique git.
 - **Taille :** l'étage actuel, peaufiné. Un jeu court mais fini, pas de second étage.
-- Rust, desktop d'abord. Code compilable en WASM et prêt pour la coop P2P, sans implémenter la coop maintenant.
+- Rust, desktop d'abord. Code compilable en WASM. La coop P2P n'est plus prévue (2026-12-23).
 - Assets **mixtes** : packs libres pour les corps et leurs animations, scripts Blender pour les transformer et pour le reste.
 - **Retirés à sa demande, ne pas réintroduire :** coffre, couteau, corps à corps, tiroirs et meubles à fouiller.
 
@@ -33,7 +33,7 @@ Autres lieux, monstre géant, musique, réseau, doublage, artisanat complexe, ni
 
 **Boucle :** explorer, trouver une ressource ou une clé, choisir entre combattre, contourner et fuir, revenir en salle sûre, ouvrir un raccourci, avancer.
 
-**Contrôles :** `default.bindings.ron`, clavier et manette. Touches physiques : l'utilisateur a un clavier QWERTZ, lui parler de WASD.
+**Contrôles :** `default.bindings.ron`, clavier, manette et écran tactile. Touches physiques : l'utilisateur a un clavier QWERTZ, lui parler de WASD.
 
 **Ressources**
 - Inventaire de 8 emplacements, extensible à 12. Une seule recette : 2 bandages = 1 trousse.
@@ -103,7 +103,7 @@ Rendu de type **affiche sérigraphiée à l'encre** : aplats de 3 ou 4 couleurs,
 
 ## 7. Architecture technique
 
-**Pile** (versions dans `Cargo.toml`) : Bevy 0.20, `avian3d`, `bevy-tnua`, `leafwing-input-manager`, `vleue_navigator`, `bevy_kira_audio`, `bevy_asset_loader`. Pour la coop, plus tard : `bevy_replicon` et WebRTC, par exemple `matchbox` (vérifier sa compatibilité avec Bevy 0.20).
+**Pile** (versions dans `Cargo.toml`) : Bevy 0.20, `avian3d`, `bevy-tnua`, `leafwing-input-manager`, `vleue_navigator`, `bevy_kira_audio`, `bevy_asset_loader`.
 
 - Versionner `Cargo.lock`. Ne pas changer de version de Bevy au milieu d'un jalon.
 - L'API de Bevy change à chaque version : consulter la documentation de la **version installée** plutôt que sa mémoire.
@@ -160,9 +160,18 @@ Rendu et audio **lisent** la simulation et ne la modifient jamais. `loading.rs` 
 - **Souris lente sous Firefox Wayland** : limite du navigateur, qui tronque les mouvements au pixel. Le jeu ne peut pas la corriger.
 - **Lampes sur le web** : WebGL2 limite les couples lampe et tuile d'écran, au-delà une partie de l'image reste noire. `bound_clusters` (`render/post.rs`) fixe une petite grille, sûre jusqu'à 32 lampes par niveau.
 
-### Règles pour la coop future
+### Écran tactile
 
-Modèle prévu : **un joueur héberge et fait autorité**, l'autre se connecte en P2P par WebRTC.
+- `input/touch.rs` traduit les doigts en `Action`, `ui/touch.rs` les dessine. Places et sensibilités dans `default.bindings.ron` ; un test refuse les boutons qui se chevauchent ou sortent de l'écran.
+- `TouchMode` suit le dernier appareil utilisé : un contact affiche les commandes, une touche, un clic ou la manette les retire. Tout texte qui cite une touche doit avoir sa version tactile.
+- Viser est une bascule, car les deux pouces sont pris. Le doigt qui tire continue de viser. Les boutons sans utilité sur le moment sont cachés.
+- **Taille de l'interface** : `fit_interface` règle `UiScale` pour que 760 × 560 unités tiennent toujours. Tout nouvel écran doit y entrer, et un calcul en pixels d'écran doit être divisé par `UiScale`.
+- **Ne jamais capturer la souris au doigt** : `requestPointerLock` n'existe pas sur tous les navigateurs mobiles.
+- Au premier lancement sur un téléphone, la 3D est rendue à 60 %.
+
+### Règles de la simulation
+
+Écrites pour la coop, abandonnée depuis. Le code et les tests les suivent, et elles gardent la simulation séparée des périphériques.
 
 1. La simulation lit `PlayerIntent` (direction de visée comprise), jamais le clavier, la souris ou la caméra.
 2. Aucun code de `game_core` ne suppose un joueur unique : pas de `Single<&Player>`, toujours itérer ou cibler par `PlayerId`. Les ennemis raisonnent sur un **ensemble** de joueurs.
@@ -204,8 +213,7 @@ Contenu réalisé. **Reste à valider par l'utilisateur, en main :**
 
 ### Plus tard
 - **Web :** `.github/workflows/pages.yml` publie déjà sur GitHub Pages à chaque commit sur `main`. Restent : sauvegarde dans le navigateur, chargement progressif, mesures en WebGL2.
-- **Contrôles mobiles** (demandé par l'utilisateur le 2026-12-19) : jouer au doigt, déplacement, regard, visée, tir et actions à l'écran. Ils alimentent `PlayerIntent`, comme le clavier et la manette.
-- **Coop P2P :** réplication, salon, reconnexion, réanimation, équilibrage à deux.
+- **Contrôles mobiles** : réalisés, vérifiés dans un Chromium mobile émulé. Restent un essai sur un vrai téléphone (confort, cadence) et, si besoin, l'aide à la visée.
 
 ## 9. Vérification
 
@@ -229,7 +237,7 @@ cargo wasm                       vérifie game_core et game_client en WASM
 | `--screenshot <fichier>`, `--frames <n,écart>` | Capture, captures successives |
 | `--bench <images>` | Mesures, dont le temps GPU par passe |
 | `--settings player` | Mesure avec les options du joueur : plein écran, synchronisation verticale |
-| `--act <actions>` | Pilote automatique par les vraies entrées : `aim`, `fire`, `turn`, `nod` (caméra haut et bas), `swap` (change d'arme une fois), `swaps` (sans cesse), `confirm` (valide les menus)... |
+| `--act <actions>` | Pilote automatique par les vraies entrées : `aim`, `fire`, `turn`, `nod` (caméra haut et bas), `swap` (change d'arme une fois), `swaps` (sans cesse), `confirm` (valide les menus), `touch` (montre les commandes tactiles)... |
 | `--look <droite,haut>`, `--spawn <x,z>` | Regard et position de départ |
 | `--camera-offset <x,y,z>` | Vue extérieure fixée sur Inès, salle de test |
 

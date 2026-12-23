@@ -16,12 +16,15 @@ use game_core::{
 };
 use leafwing_input_manager::{plugin::InputManagerSystem, prelude::*};
 use serde::Deserialize;
+use touch::{TouchLayout, TouchMode, TouchPad};
 
 use crate::{
     camera::{CameraTuning, ShoulderCamera},
     settings::Settings,
     ui::Overlay,
 };
+
+pub mod touch;
 
 pub struct ClientInputPlugin;
 
@@ -30,6 +33,7 @@ impl Plugin for ClientInputPlugin {
         app.add_plugins((
             RonAssetPlugin::<Bindings>::new("bindings.ron"),
             InputManagerPlugin::<Action>::default(),
+            touch::TouchPlugin,
         ))
         .add_systems(
             PreUpdate,
@@ -92,6 +96,7 @@ pub struct Bindings {
     stick_curve: f32,
     aim_sensitivity: f32,
     stick_dead_zone: f32,
+    pub touch: TouchLayout,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -190,6 +195,7 @@ fn look(
     bindings: Res<Bindings>,
     overlay: Res<Overlay>,
     settings: Res<Settings>,
+    fingers: Res<TouchPad>,
     tuning: Option<Res<CameraTuning>>,
     window: Query<&CursorOptions, With<PrimaryWindow>>,
     players: Query<(&PlayerId, &ActionState<Action>), With<LocalPlayer>>,
@@ -213,6 +219,10 @@ fn look(
                     * bindings.mouse_sensitivity
                     * settings.look(settings.mouse_sensitivity);
             }
+            turn += fingers.look
+                * Vec2::new(1.0, -1.0)
+                * bindings.touch.look_sensitivity
+                * settings.look(settings.touch_sensitivity);
             let scale = 1f32.lerp(bindings.aim_sensitivity, camera.aim_blend);
             camera.turn(turn * scale, &tuning);
         }
@@ -294,9 +304,10 @@ fn aim_from(eye: Vec3, sight: Ray3d, shooter: Entity, targets: &Targets) -> Vec3
     offset.normalize()
 }
 
-/// La souris appartient au jeu, sauf dans un menu ou si la fenêtre perd le focus.
+/// La souris appartient au jeu, sauf dans un menu, au doigt ou si la fenêtre perd le focus.
 fn hold_cursor(
     overlay: Res<Overlay>,
+    touch: Res<TouchMode>,
     mouse: Res<ButtonInput<MouseButton>>,
     cameras: Query<(), With<ShoulderCamera>>,
     mut started: Local<bool>,
@@ -308,12 +319,14 @@ fn hold_cursor(
     }
     for (window, mut cursor) in &mut window {
         if captured(&cursor) {
-            if overlay.is_open() || !window.focused {
+            if overlay.is_open() || touch.0 || !window.focused {
                 set_capture(&mut cursor, false);
             }
         } else if overlay.is_open() {
             // Refermer le menu rend aussitôt la souris au jeu.
             *started = false;
+        } else if touch.0 {
+            // Certains navigateurs mobiles n'ont pas de souris à capturer : ne rien leur demander.
         } else if window.focused && (!*started || mouse.just_pressed(MouseButton::Left)) {
             *started = true;
             set_capture(&mut cursor, true);

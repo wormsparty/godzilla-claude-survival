@@ -1,4 +1,4 @@
-//! Listes de choix : titre, pause, fin de partie. Navigation clavier, souris et manette.
+//! Listes de choix : titre, pause, fin de partie. Navigation clavier, souris, manette et doigt.
 
 use bevy::{ecs::system::SystemParam, prelude::*, window::PrimaryWindow};
 use game_core::{
@@ -9,7 +9,7 @@ use game_core::{
 use leafwing_input_manager::prelude::ActionState;
 
 use super::{Localized, Overlay, OverlaySystems, curtain::Curtain};
-use crate::input::{Action, LocalPlayer};
+use crate::input::{Action, LocalPlayer, touch::TouchMode};
 
 pub struct MenuPlugin;
 
@@ -52,6 +52,7 @@ pub enum MenuSound {
 pub struct MenuInput<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    touches: Res<'w, Touches>,
     pads: Query<'w, 's, &'static Gamepad>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     moved: MessageReader<'w, 's, CursorMoved>,
@@ -100,21 +101,26 @@ impl MenuInput<'_, '_> {
     }
 
     pub fn click(&self) -> bool {
-        self.mouse.just_pressed(MouseButton::Left)
+        self.mouse.just_pressed(MouseButton::Left) || self.touches.any_just_pressed()
     }
 
     pub fn right_click(&self) -> bool {
         self.mouse.just_pressed(MouseButton::Right)
     }
 
-    /// Curseur en pixels physiques, repère des nœuds de l'interface.
+    /// Doigt ou curseur, en pixels physiques, repère des nœuds de l'interface.
     pub fn pointer(&self) -> Option<Vec2> {
-        self.windows.iter().next()?.physical_cursor_position()
+        let window = self.windows.iter().next()?;
+        self.touches
+            .iter_just_pressed()
+            .next()
+            .map(|touch| touch.start_position() * window.scale_factor())
+            .or_else(|| window.physical_cursor_position())
     }
 
-    /// Vrai si la souris a bougé : sinon elle ne doit pas voler la sélection au clavier.
+    /// Vrai si la souris a bougé ou si un doigt vient de se poser : sinon elle ne doit pas voler la sélection au clavier.
     pub fn pointer_moved(&mut self) -> bool {
-        self.moved.read().count() > 0
+        self.moved.read().count() > 0 || self.touches.any_just_pressed()
     }
 }
 
@@ -357,6 +363,7 @@ fn toggle_pause(
 fn show_pause(
     mut commands: Commands,
     overlay: Res<Overlay>,
+    touch: Res<TouchMode>,
     screens: Query<Entity, With<PauseScreen>>,
 ) {
     let wanted = *overlay == Overlay::Pause;
@@ -364,7 +371,7 @@ fn show_pause(
         let menu = screen(
             &mut commands,
             "pause.heading",
-            Some("pause.keys"),
+            Some(if touch.0 { "pause.touch" } else { "pause.keys" }),
             &[Choice::Resume, Choice::Options, Choice::Title, Choice::Quit],
             0.88,
         );

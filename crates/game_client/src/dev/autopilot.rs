@@ -7,7 +7,7 @@ use game_core::AppState;
 use leafwing_input_manager::{plugin::InputManagerSystem, prelude::ActionState};
 
 use super::{FramesShown, LaunchOptions, WARMUP_FRAMES};
-use crate::input::{Action, LocalPlayer, PointerOwner};
+use crate::input::{Action, LocalPlayer, PointerOwner, touch::TouchMode};
 
 /// Les actions ponctuelles sont répétées à cet intervalle, en images.
 const TAP_INTERVAL: u32 = 30;
@@ -39,6 +39,9 @@ impl Plugin for AutopilotPlugin {
 
 /// Valide le premier choix de chaque menu, hors du jeu.
 const CONFIRM: &str = "confirm";
+
+/// Affiche les commandes tactiles, comme après un premier contact.
+const TOUCH: &str = "touch";
 
 fn confirm_menus(
     options: Res<LaunchOptions>,
@@ -92,14 +95,19 @@ fn parse(name: &str) -> Option<Held> {
     })
 }
 
-fn prepare(options: Res<LaunchOptions>, mut owner: ResMut<PointerOwner>) {
+fn prepare(
+    options: Res<LaunchOptions>,
+    mut owner: ResMut<PointerOwner>,
+    mut touch: ResMut<TouchMode>,
+) {
+    touch.0 |= options.act.iter().any(|name| name == TOUCH);
     if options.screenshot.is_some() || options.bench.is_some() || !options.act.is_empty() {
         *owner = PointerOwner::Script;
     }
     for name in options
         .act
         .iter()
-        .filter(|name| *name != CONFIRM && parse(name).is_none())
+        .filter(|name| *name != CONFIRM && *name != TOUCH && parse(name).is_none())
     {
         error!("action inconnue : {name}");
     }

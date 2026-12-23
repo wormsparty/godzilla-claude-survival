@@ -12,16 +12,14 @@ use game_core::{
 use leafwing_input_manager::prelude::ActionState;
 
 use super::{
-    Overlay, OverlaySystems, Texts, item_key,
+    INK, LIGHT, Overlay, OverlaySystems, Texts, item_key,
     menu::{MenuInput, MenuSound, under_pointer},
 };
-use crate::input::{Action, LocalPlayer};
+use crate::input::{Action, LocalPlayer, touch::TouchMode};
 
 const COLUMNS: usize = 4;
-const LIGHT: Color = Color::srgb(0.914, 0.894, 0.812);
 const MID: Color = Color::srgb(0.247, 0.42, 0.451);
 const DARK: Color = Color::srgb(0.114, 0.227, 0.263);
-const INK: Color = Color::srgb(0.043, 0.059, 0.071);
 
 pub struct InventoryUiPlugin;
 
@@ -52,6 +50,24 @@ struct Screen;
 
 #[derive(Component)]
 struct Cell(usize);
+
+/// Au doigt, ces boutons remplacent les touches.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum BagButton {
+    Use,
+    Combine,
+    Drop,
+    Close,
+}
+
+impl BagButton {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Use, "bag.use"),
+        (Self::Combine, "bag.combine"),
+        (Self::Drop, "bag.drop"),
+        (Self::Close, "bag.close"),
+    ];
+}
 
 fn toggle(
     mut overlay: ResMut<Overlay>,
@@ -111,8 +127,10 @@ fn select(
 
 fn act(
     input: MenuInput,
-    overlay: Res<Overlay>,
+    touch: Res<TouchMode>,
+    mut overlay: ResMut<Overlay>,
     nodes: Query<(&Cell, &ComputedNode, &UiGlobalTransform)>,
+    buttons: Query<(&BagButton, &ComputedNode, &UiGlobalTransform)>,
     players: Query<&PlayerId, With<LocalPlayer>>,
     mut selection: ResMut<Selection>,
     mut requests: MessageWriter<InventoryRequest>,
@@ -132,8 +150,22 @@ fn act(
     let on_selection = nodes
         .iter()
         .any(|(cell, node, at)| cell.0 == selection.index && under_pointer(node, at, pointer));
-    let confirm = input.confirm() || input.click() && on_selection;
-    let combine = input.combine() || input.right_click() && on_selection;
+    let button = buttons
+        .iter()
+        .find(|(_, node, at)| input.click() && under_pointer(node, at, pointer))
+        .map(|(button, ..)| *button);
+    if button == Some(BagButton::Close) {
+        sounds.write(MenuSound::Confirm);
+        *overlay = Overlay::Closed;
+        return;
+    }
+    // Au doigt, toucher un objet le choisit seulement : rien ne permettait de le montrer avant.
+    let picks = !touch.0 || selection.combining.is_some();
+    let confirm =
+        input.confirm() || button == Some(BagButton::Use) || input.click() && on_selection && picks;
+    let combine = input.combine()
+        || button == Some(BagButton::Combine)
+        || input.right_click() && on_selection;
     let slot = selection.index as u8;
     let action = match selection.combining {
         Some(first) if confirm || combine => {
@@ -145,7 +177,7 @@ fn act(
             None
         }
         _ if confirm => Some(InventoryAction::Use(slot)),
-        _ if input.drop() => Some(InventoryAction::Drop(slot)),
+        _ if input.drop() || button == Some(BagButton::Drop) => Some(InventoryAction::Drop(slot)),
         _ => None,
     };
     if let Some(action) = action {
@@ -181,6 +213,7 @@ fn amount(stack: &Stack, weapons: &WeaponCatalog) -> String {
 fn draw(
     mut commands: Commands,
     overlay: Res<Overlay>,
+    touch: Res<TouchMode>,
     selection: Res<Selection>,
     weapons: Res<WeaponCatalog>,
     texts: Texts,
@@ -190,8 +223,11 @@ fn draw(
     let Some((bag, weapon)) = bags.iter().next() else {
         return;
     };
-    let stale =
-        overlay.is_changed() || selection.is_changed() || bag.is_changed() || weapon.is_changed();
+    let stale = overlay.is_changed()
+        || touch.is_changed()
+        || selection.is_changed()
+        || bag.is_changed()
+        || weapon.is_changed();
     if !stale || !overlay.shows_bag() && screens.is_empty() {
         return;
     }
@@ -313,6 +349,35 @@ fn draw(
                     ..default()
                 },
             ));
+            if touch.0 {
+                screen
+                    .spawn(Node {
+                        column_gap: px(12),
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        for (button, key) in BagButton::ALL {
+                            row.spawn((
+                                button,
+                                Node {
+                                    min_width: px(140),
+                                    justify_content: JustifyContent::Center,
+                                    padding: UiRect::axes(px(16), px(15)),
+                                    border: UiRect::all(px(2)),
+                                    ..default()
+                                },
+                                BackgroundColor(DARK),
+                                BorderColor::all(LIGHT),
+                            ))
+                            .with_child((
+                                Text::new(texts.get(key)),
+                                font(20.0),
+                                TextColor(LIGHT),
+                            ));
+                        }
+                    });
+                return;
+            }
             screen.spawn((
                 Text::new(texts.get("bag.keys")),
                 font(18.0),

@@ -75,6 +75,12 @@ pub fn write_settings(text: &str) -> Result<(), String> {
 
 const SETTINGS: &str = "options.ron";
 
+/// Téléphone ou tablette. Sur desktop, un écran tactile est reconnu au premier contact.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_handheld() -> bool {
+    false
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::SETTINGS;
@@ -104,6 +110,12 @@ mod browser {
             .map_err(|error| format!("{error:?}"))
     }
 
+    pub fn is_handheld() -> bool {
+        web_sys::window()
+            .and_then(|window| window.match_media("(pointer: coarse)").ok()?)
+            .is_some_and(|query| query.matches())
+    }
+
     pub fn is_fullscreen() -> bool {
         document().is_some_and(|document| document.fullscreen_element().is_some())
     }
@@ -114,7 +126,7 @@ mod browser {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use browser::{is_fullscreen, is_pointer_locked, read_settings, write_settings};
+pub use browser::{is_fullscreen, is_handheld, is_pointer_locked, read_settings, write_settings};
 
 /// Capture la fenêtre dans un fichier, puis exécute `then`.
 pub fn capture_window(

@@ -5,9 +5,11 @@ mod hud;
 mod inventory;
 mod menu;
 mod options;
+mod touch;
 
 use bevy::{
     ecs::system::SystemParam, platform::collections::HashMap, prelude::*, reflect::TypePath,
+    window::PrimaryWindow,
 };
 use game_core::{AppState, data::RonAssetPlugin, inventory::ItemKind};
 pub use menu::MenuSound;
@@ -24,6 +26,7 @@ impl Plugin for ClientUiPlugin {
             menu::MenuPlugin,
             options::OptionsPlugin,
             inventory::InventoryUiPlugin,
+            touch::TouchUiPlugin,
         ))
         .init_resource::<Overlay>()
         .insert_resource(ClearColor(Color::srgb_u8(0x0B, 0x0F, 0x12)))
@@ -39,7 +42,32 @@ impl Plugin for ClientUiPlugin {
         )
         .add_systems(OnExit(AppState::InGame), close_overlay)
         .add_systems(PreStartup, (install_font, load_locale))
-        .add_systems(Update, apply_locale);
+        .add_systems(Update, apply_locale)
+        .add_systems(First, fit_interface);
+    }
+}
+
+const LIGHT: Color = Color::srgb(0.914, 0.894, 0.812);
+const INK: Color = Color::srgb(0.043, 0.059, 0.071);
+
+/// Plus petite surface où tous les menus tiennent, en unités d'interface.
+const SMALLEST: Vec2 = Vec2::new(760.0, 560.0);
+
+/// Sur un petit écran, toute l'interface rétrécit ensemble.
+fn fit_interface(windows: Query<&Window, With<PrimaryWindow>>, mut scale: ResMut<UiScale>) {
+    for window in &windows {
+        let fit = (window.size() / SMALLEST).min_element().clamp(0.25, 1.0);
+        if scale.0 != fit {
+            scale.0 = fit;
+        }
+    }
+}
+
+fn shown(visible: bool) -> Visibility {
+    if visible {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
     }
 }
 
@@ -178,11 +206,12 @@ mod tests {
             include_str!("inventory.rs"),
             include_str!("hud.rs"),
             include_str!("options.rs"),
+            include_str!("touch.rs"),
         ];
         for word in sources.iter().flat_map(|source| source.split('"')) {
             let families = [
                 "title.", "menu.", "over.", "ending.", "pause.", "bag.", "refusal.", "hud.",
-                "say.", "options.", "credits.",
+                "say.", "options.", "credits.", "touch.",
             ];
             if families.iter().any(|family| word.starts_with(family)) {
                 assert!(locale.texts.contains_key(word), "texte manquant : {word}");

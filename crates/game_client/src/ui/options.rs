@@ -9,7 +9,10 @@ use super::{
         ChoiceList, MenuInput, MenuSound, Rank, move_choice, paint_choices, text, under_pointer,
     },
 };
-use crate::settings::{Settings, WEB};
+use crate::{
+    input::touch::TouchMode,
+    settings::{Settings, WEB},
+};
 
 pub struct OptionsPlugin;
 
@@ -40,12 +43,13 @@ enum Row {
     EffectsVolume,
     MouseSensitivity,
     StickSensitivity,
+    TouchSensitivity,
     InvertY,
     ShowFps,
     Back,
 }
 
-const ROWS: [Row; 11] = [
+const ROWS: [Row; 12] = [
     Row::Fullscreen,
     Row::Vsync,
     Row::Resolution,
@@ -54,6 +58,7 @@ const ROWS: [Row; 11] = [
     Row::EffectsVolume,
     Row::MouseSensitivity,
     Row::StickSensitivity,
+    Row::TouchSensitivity,
     Row::InvertY,
     Row::ShowFps,
     Row::Back,
@@ -76,14 +81,20 @@ impl Row {
             Self::EffectsVolume => "options.effects",
             Self::MouseSensitivity => "options.mouse",
             Self::StickSensitivity => "options.stick",
+            Self::TouchSensitivity => "options.touch",
             Self::InvertY => "options.invert",
             Self::ShowFps => "options.fps",
             Self::Back => "options.back",
         }
     }
 
-    fn is_available(self) -> bool {
-        self != Self::Vsync || !WEB
+    fn is_available(self, touch: bool) -> bool {
+        match self {
+            Self::Vsync => !WEB,
+            Self::MouseSensitivity | Self::StickSensitivity => !touch,
+            Self::TouchSensitivity => touch,
+            _ => true,
+        }
     }
 
     fn value(self, settings: &mut Settings) -> Option<Value<'_>> {
@@ -97,6 +108,7 @@ impl Row {
             Self::EffectsVolume => Number(&mut settings.effects_volume, 10, "%"),
             Self::MouseSensitivity => Number(&mut settings.mouse_sensitivity, 10, "%"),
             Self::StickSensitivity => Number(&mut settings.stick_sensitivity, 10, "%"),
+            Self::TouchSensitivity => Number(&mut settings.touch_sensitivity, 10, "%"),
             Self::InvertY => Switch(&mut settings.invert_y),
             Self::ShowFps => Switch(&mut settings.show_fps),
             Self::Back => return None,
@@ -156,6 +168,7 @@ fn parent(state: AppState) -> Overlay {
 fn show(
     mut commands: Commands,
     overlay: Res<Overlay>,
+    touch: Res<TouchMode>,
     state: Res<State<AppState>>,
     screens: Query<Entity, With<OptionsScreen>>,
 ) {
@@ -168,7 +181,12 @@ fn show(
     if !screens.is_empty() {
         return;
     }
-    let rows: Vec<Row> = ROWS.into_iter().filter(|row| row.is_available()).collect();
+    let rows: Vec<Row> = ROWS
+        .into_iter()
+        .filter(|row| row.is_available(touch.0))
+        .collect();
+    // Un doigt demande des lignes plus hautes que le curseur.
+    let height = if touch.0 { 11 } else { 3 };
     commands
         .spawn((
             OptionsScreen,
@@ -200,7 +218,7 @@ fn show(
                 let line = Node {
                     width: px(600),
                     justify_content: JustifyContent::SpaceBetween,
-                    padding: UiRect::axes(px(18), px(3)),
+                    padding: UiRect::axes(px(18), px(height)),
                     ..default()
                 };
                 list.spawn((
@@ -319,8 +337,8 @@ fn show_rate(mut commands: Commands, settings: Res<Settings>, rates: Query<Entit
             BackgroundColor(Color::srgba(0.03, 0.05, 0.06, 0.8)),
             Node {
                 position_type: PositionType::Absolute,
-                top: px(8),
-                right: px(8),
+                bottom: px(8),
+                left: px(8),
                 padding: UiRect::axes(px(8), px(2)),
                 ..default()
             },

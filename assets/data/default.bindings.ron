@@ -23,4 +23,30 @@
     // Réduction de la sensibilité, arme levée.
     aim_sensitivity: 0.55,
     stick_dead_zone: 0.12,
+    // Écran tactile. Distances en unités d'interface, les écrans bas les réduisent toutes ensemble.
+    touch: (
+        stick_radius: 72.0,
+        stick_rest: (150.0, 140.0),
+        stick_zone: 0.42,
+        stick_dead_zone: 0.15,
+        // Sprint au-delà de ce nombre de rayons.
+        sprint_reach: 1.45,
+        // Degrés par point d'écran.
+        look_sensitivity: 0.28,
+        // Tolérance autour des boutons.
+        reach: 1.15,
+        // Distance du centre au coin (horizontale, verticale).
+        buttons: {
+            Fire: (corner: BottomRight, at: (95, 100), radius: 62),
+            Aim: (corner: BottomRight, at: (235, 75), radius: 50),
+            Dodge: (corner: BottomRight, at: (345, 70), radius: 42),
+            Reload: (corner: BottomRight, at: (235, 185), radius: 42),
+            Interact: (corner: BottomRight, at: (345, 180), radius: 46),
+            NextWeapon: (corner: BottomRight, at: (95, 220), radius: 42),
+            Heal: (corner: BottomRight, at: (95, 320), radius: 42),
+            Pause: (corner: TopRight, at: (55, 50), radius: 36),
+            Inventory: (corner: TopRight, at: (145, 50), radius: 36),
+            Lamp: (corner: TopRight, at: (235, 50), radius: 36),
+        },
+    ),
 )

@@ -2,16 +2,25 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <title>Ressac</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #0B0F12; color: #E9E4CF; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden; background: #0B0F12; color: #E9E4CF;
+      overscroll-behavior: none; touch-action: none;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
     canvas { display: block; outline: none; }
     #status {
       position: fixed; inset: 0; display: grid; place-content: center;
       padding: 2rem; text-align: center; font: 1.2rem/1.5 system-ui, sans-serif;
     }
     #status[hidden] { display: none; }
+    #rotate {
+      position: fixed; inset: 0; z-index: 1; display: none; place-content: center;
+      background: #0B0F12; font: 1.4rem/1.5 system-ui, sans-serif;
+    }
+    @media (pointer: coarse) and (orientation: portrait) { #rotate { display: grid; } }
     #credits {
       position: fixed; right: 1rem; bottom: 1rem;
       color: #E9E4CF; font: .9rem system-ui, sans-serif;
@@ -20,6 +29,7 @@
 </head>
 <body>
   <div id="status" role="status">Loading…</div>
+  <div id="rotate" role="status">Rotate your device</div>
   <a id="credits" href="assets/CREDITS.md">Credits</a>
   <script type="module">
     const status = document.getElementById("status");
@@ -32,7 +42,8 @@
       window.AudioContext = class extends Original {
         constructor(...options) { super(...options); contexts.push(this); }
       };
-      for (const gesture of ["pointerdown", "keydown"]) {
+      // Au doigt, seul le lever compte comme un geste.
+      for (const gesture of ["pointerdown", "pointerup", "touchend", "keydown"]) {
         addEventListener(gesture, () => {
           for (const context of contexts) {
             if (context.state === "suspended") context.resume();
@@ -44,7 +55,7 @@
     // Mouvements bruts de la souris, comme sur desktop, là où le navigateur sait les fournir.
     const plainLock = Element.prototype.requestPointerLock;
     let rawMouse = true;
-    Element.prototype.requestPointerLock = function () {
+    if (plainLock) Element.prototype.requestPointerLock = function () {
       if (!rawMouse) return plainLock.call(this);
       const request = plainLock.call(this, { unadjustedMovement: true });
       return request?.catch ? request.catch((error) => {
@@ -53,6 +64,13 @@
         return plainLock.call(this);
       }) : request;
     };
+
+    // En plein écran, les téléphones qui le permettent restent en paysage.
+    addEventListener("fullscreenchange", () => {
+      if (document.fullscreenElement && matchMedia("(pointer: coarse)").matches) {
+        screen.orientation?.lock?.("landscape")?.catch(() => {});
+      }
+    });
 
     // Le canvas apparaît quand le moteur démarre ; le lien des crédits gênerait ensuite la partie.
     new MutationObserver((_, observer) => {

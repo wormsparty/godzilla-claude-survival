@@ -12,9 +12,9 @@ use game_core::{
     save::{SaveDone, SaveOutcome},
 };
 
-use super::{Overlay, Texts, item_key};
+use super::{Overlay, Texts, item_key, shown};
 use crate::{
-    input::LocalPlayer,
+    input::{LocalPlayer, touch::TouchMode},
     render::{InkCamera, InkStyle, StyleAssets},
 };
 
@@ -32,7 +32,7 @@ impl Plugin for HudPlugin {
                     (update_reticle, update_ammunition, update_hit_mark),
                     (update_prompt, say, update_frame, update_treatment)
                         .run_if(resource_exists::<PlayerTuning>),
-                    tint,
+                    (tint, clear_thumbs),
                 )
                     .run_if(in_state(AppState::InGame)),
             );
@@ -216,17 +216,31 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-fn shown(visible: bool) -> Visibility {
-    if visible {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
+/// Au doigt, le bas de l'écran est aux pouces : les textes montent.
+fn clear_thumbs(
+    touch: Res<TouchMode>,
+    mut lines: Query<
+        (&mut Node, Has<Prompt>, Has<Saying>),
+        Or<(With<Prompt>, With<Saying>, With<Ammunition>)>,
+    >,
+) {
+    for (mut node, prompt, saying) in &mut lines {
+        let (bottom, right) = match (prompt, saying) {
+            (true, _) => (if touch.0 { 36.0 } else { 24.0 }, Val::Auto),
+            (_, true) => (if touch.0 { 76.0 } else { 12.0 }, Val::Auto),
+            _ if touch.0 => (87.0, percent(46)),
+            _ => (7.0, percent(6)),
+        };
+        if (node.bottom, node.right) != (percent(bottom), right) {
+            (node.bottom, node.right) = (percent(bottom), right);
+        }
     }
 }
 
 fn update_reticle(
     players: Query<(&Aim, &Weapon, &PlayerIntent), With<LocalPlayer>>,
     cameras: Query<(&Camera, &Projection), With<InkCamera>>,
+    scale: Res<UiScale>,
     mut reticle: Query<&mut Visibility, With<Reticle>>,
     mut ticks: Query<(&Tick, &mut Node)>,
 ) {
@@ -241,7 +255,7 @@ fn update_reticle(
     }
     // L'écart des traits montre la vraie dispersion à l'écran.
     let height = camera.logical_viewport_size().map_or(1080.0, |size| size.y);
-    let radius = aim.spread.to_radians().tan() / (lens.fov * 0.5).tan() * height * 0.5;
+    let radius = aim.spread.to_radians().tan() / (lens.fov * 0.5).tan() * height * 0.5 / scale.0;
     for (tick, mut node) in &mut ticks {
         let center = tick.0 * (radius + 4.0 + TICK_LENGTH / 2.0);
         *node = bar_node(center, tick_size(tick.0));
@@ -298,6 +312,7 @@ fn update_hit_mark(
 
 fn update_prompt(
     overlay: Res<Overlay>,
+    touch: Res<TouchMode>,
     texts: Texts,
     players: Query<&Focus, With<LocalPlayer>>,
     pickups: Query<&Pickup>,
@@ -321,6 +336,13 @@ fn update_prompt(
         } else {
             return None;
         })
+    });
+    let label = label.map(|label| {
+        if touch.0 {
+            label
+        } else {
+            texts.with("hud.key", &label)
+        }
     });
     for (mut text, mut visibility) in &mut prompts {
         visibility.set_if_neq(shown(label.is_some()));

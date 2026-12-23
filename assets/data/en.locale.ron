@@ -14,6 +14,7 @@
 
         "pause.heading": "Paused",
         "pause.keys": "WASD Move   Shift Sprint   Space Dodge   RMB Aim   LMB Fire   R Reload\nE Interact   F Heal   Wheel / Q Switch Weapon   L Flashlight   Tab Inventory",
+        "pause.touch": "Left Side Move, push further to Sprint   Right Side Look\nAim stays on until tapped again",
         "options.heading": "Options",
         "options.fullscreen": "Fullscreen",
         "options.vsync": "V-Sync",
@@ -23,6 +24,7 @@
         "options.effects": "Effects Volume",
         "options.mouse": "Mouse Sensitivity",
         "options.stick": "Stick Sensitivity",
+        "options.touch": "Touch Sensitivity",
         "options.invert": "Invert Y Axis",
         "options.fps": "Show FPS",
         "options.back": "Back",
@@ -38,6 +40,10 @@
         "bag.title": "Inventory",
         "bag.in_hand": "Equipped",
         "bag.combining": "Combine with...",
+        "bag.use": "Use / Equip",
+        "bag.combine": "Combine",
+        "bag.drop": "Drop",
+        "bag.close": "Close",
         "bag.keys": "E Use / Equip   C Combine   X Drop   Tab Close",
 
         "refusal.full": "Inventory full",
@@ -45,9 +51,22 @@
         "refusal.useless": "Can't use this here",
         "refusal.healthy": "Health is full",
 
-        "hud.take": "E   Take {}",
-        "hud.open": "E   Open",
-        "hud.close": "E   Close",
+        "hud.take": "Take {}",
+        "hud.open": "Open",
+        "hud.close": "Close",
+        // Sur un écran tactile, le bouton remplace la touche.
+        "hud.key": "E   {}",
+
+        "touch.fire": "Fire",
+        "touch.aim": "Aim",
+        "touch.reload": "Reload",
+        "touch.dodge": "Dodge",
+        "touch.use": "Use",
+        "touch.heal": "Heal",
+        "touch.lamp": "Light",
+        "touch.swap": "Swap",
+        "touch.items": "Items",
+        "touch.pause": "Pause",
 
         "say.took": "{}",
         "say.full": "Inventory full",
