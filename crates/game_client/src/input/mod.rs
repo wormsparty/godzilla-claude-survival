@@ -219,12 +219,13 @@ fn look(
                     * bindings.mouse_sensitivity
                     * settings.look(settings.mouse_sensitivity);
             }
+            turn *= 1f32.lerp(bindings.aim_sensitivity, camera.aim_blend);
             turn += fingers.look
                 * Vec2::new(1.0, -1.0)
                 * bindings.touch.look_sensitivity
-                * settings.look(settings.touch_sensitivity);
-            let scale = 1f32.lerp(bindings.aim_sensitivity, camera.aim_blend);
-            camera.turn(turn * scale, &tuning);
+                * settings.look(settings.touch_sensitivity)
+                * 1f32.lerp(bindings.touch.aim_sensitivity, camera.aim_blend);
+            camera.turn(turn, &tuning);
         }
     }
 }

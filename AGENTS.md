@@ -164,7 +164,10 @@ Rendu et audio **lisent** la simulation et ne la modifient jamais. `loading.rs` 
 
 - `input/touch.rs` traduit les doigts en `Action`, `ui/touch.rs` les dessine. Places et sensibilités dans `default.bindings.ron` ; un test refuse les boutons qui se chevauchent ou sortent de l'écran.
 - `TouchMode` suit le dernier appareil utilisé : un contact affiche les commandes, une touche, un clic ou la manette les retire. Tout texte qui cite une touche doit avoir sa version tactile.
-- Viser est une bascule, car les deux pouces sont pris. Le doigt qui tire continue de viser. Les boutons sans utilité sur le moment sont cachés.
+- Viser est une bascule, car les deux pouces sont pris. Le doigt qui tire continue de viser. Les boutons sans utilité sur le moment sont cachés. `Fire` et `Interact` partagent la meilleure place, arme levée ou baissée.
+- **Taille des commandes** : `TouchLayout::unit`, séparée de `UiScale`. Un pouce ne rétrécit pas avec l'écran, et l'utilisateur a trouvé les boutons trop petits quand ils suivaient les menus.
+- **Regard au doigt** : sensibilité propre, arme levée comprise, et accélération sur les gestes vifs (`flick_gain`). Sans elle, viser ne tournait pas assez.
+- **Plein écran sur téléphone** : fait par `web/index.html`, pas par winit, car le navigateur exige un geste et seul le lever du doigt en est un. Chaque contact y revient et verrouille le paysage. L'option `phone_fullscreen` passe par l'attribut `data-fullscreen`. Là où le navigateur le refuse (iPhone), seul l'ajout à l'écran d'accueil (`manifest.webmanifest`) retire les barres.
 - **Taille de l'interface** : `fit_interface` règle `UiScale` pour que 760 × 560 unités tiennent toujours. Tout nouvel écran doit y entrer, et un calcul en pixels d'écran doit être divisé par `UiScale`.
 - **Ne jamais capturer la souris au doigt** : `requestPointerLock` n'existe pas sur tous les navigateurs mobiles.
 - Au premier lancement sur un téléphone, la 3D est rendue à 60 %.
@@ -213,7 +216,7 @@ Contenu réalisé. **Reste à valider par l'utilisateur, en main :**
 
 ### Plus tard
 - **Web :** `.github/workflows/pages.yml` publie déjà sur GitHub Pages à chaque commit sur `main`. Restent : sauvegarde dans le navigateur, chargement progressif, mesures en WebGL2.
-- **Contrôles mobiles** : réalisés, vérifiés dans un Chromium mobile émulé. Restent un essai sur un vrai téléphone (confort, cadence) et, si besoin, l'aide à la visée.
+- **Contrôles mobiles** : réalisés. Premier essai de l'utilisateur sur son téléphone le 2026-12-23 : déplacement validé ; plein écran, regard et taille des boutons repris, à revalider en main. Si besoin, l'aide à la visée.
 
 ## 9. Vérification
 

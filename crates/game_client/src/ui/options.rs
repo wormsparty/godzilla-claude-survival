@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     input::touch::TouchMode,
+    platform,
     settings::{Settings, WEB},
 };
 
@@ -90,6 +91,7 @@ impl Row {
 
     fn is_available(self, touch: bool) -> bool {
         match self {
+            Self::Fullscreen => platform::can_fullscreen(),
             Self::Vsync => !WEB,
             Self::MouseSensitivity | Self::StickSensitivity => !touch,
             Self::TouchSensitivity => touch,
@@ -100,6 +102,7 @@ impl Row {
     fn value(self, settings: &mut Settings) -> Option<Value<'_>> {
         use Value::{Number, Switch};
         Some(match self {
+            Self::Fullscreen if platform::is_handheld() => Switch(&mut settings.phone_fullscreen),
             Self::Fullscreen => Switch(&mut settings.fullscreen),
             Self::Vsync => Switch(&mut settings.vsync),
             Self::Resolution => Number(&mut settings.resolution, 10, "%"),

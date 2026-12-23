@@ -33,6 +33,8 @@ impl Plugin for SettingsPlugin {
 #[serde(default)]
 pub struct Settings {
     pub fullscreen: bool,
+    /// Sur un téléphone, la page passe en plein écran au premier contact et y revient.
+    pub phone_fullscreen: bool,
     pub vsync: bool,
     /// Définition du rendu 3D, en pour cent de celle de la fenêtre. L'interface reste nette.
     pub resolution: i32,
@@ -54,6 +56,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             fullscreen: !WEB,
+            phone_fullscreen: true,
             vsync: true,
             resolution: 100,
             field_of_view: 0,
@@ -161,6 +164,10 @@ fn fullscreen_keys(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<Setting
 }
 
 fn apply_window(settings: Res<Settings>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    #[cfg(target_arch = "wasm32")]
+    if platform::is_handheld() {
+        platform::want_fullscreen(settings.phone_fullscreen);
+    }
     for mut window in &mut windows {
         // Toucher à une fenêtre sans la changer recréerait sa surface.
         if window.mode != settings.window_mode() {

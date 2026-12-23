@@ -81,6 +81,12 @@ pub fn is_handheld() -> bool {
     false
 }
 
+/// Faux là où le navigateur ne le permet pas, sur iPhone notamment.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn can_fullscreen() -> bool {
+    true
+}
+
 #[cfg(target_arch = "wasm32")]
 mod browser {
     use super::SETTINGS;
@@ -120,13 +126,37 @@ mod browser {
         document().is_some_and(|document| document.fullscreen_element().is_some())
     }
 
+    pub fn can_fullscreen() -> bool {
+        document().is_some_and(|document| document.fullscreen_enabled())
+    }
+
+    /// Le navigateur n'accepte la demande que pendant un geste : c'est `web/index.html` qui la
+    /// fait, au prochain contact, s'il lit ici que le joueur le veut.
+    pub fn want_fullscreen(wanted: bool) {
+        let Some(document) = document() else {
+            return;
+        };
+        if let Some(page) = document.document_element()
+            && let Err(error) =
+                page.set_attribute("data-fullscreen", if wanted { "on" } else { "off" })
+        {
+            bevy::log::warn!("plein écran : {error:?}");
+        }
+        if !wanted && document.fullscreen_element().is_some() {
+            document.exit_fullscreen();
+        }
+    }
+
     pub fn is_pointer_locked() -> bool {
         document().is_some_and(|document| document.pointer_lock_element().is_some())
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use browser::{is_fullscreen, is_handheld, is_pointer_locked, read_settings, write_settings};
+pub use browser::{
+    can_fullscreen, is_fullscreen, is_handheld, is_pointer_locked, read_settings, want_fullscreen,
+    write_settings,
+};
 
 /// Capture la fenêtre dans un fichier, puis exécute `then`.
 pub fn capture_window(

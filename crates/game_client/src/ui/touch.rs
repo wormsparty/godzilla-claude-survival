@@ -11,6 +11,8 @@ use crate::input::{
 
 /// Rayon du bouton du stick, en part de celui du cercle.
 const KNOB: f32 = 0.45;
+/// Taille des textes, en unités tactiles.
+const LABEL: f32 = 16.0;
 
 pub struct TouchUiPlugin;
 
@@ -92,7 +94,7 @@ fn spawn(
         };
         commands
             .spawn((Button(*action), shape()))
-            .with_child((Localized(key), text(18.0)));
+            .with_child((Localized(key), text(LABEL)));
     }
 }
 
@@ -111,19 +113,22 @@ fn draw_buttons(
         &mut BorderColor,
         &mut Visibility,
     )>,
-    mut labels: Query<&mut TextColor>,
+    mut labels: Query<(&mut TextColor, &mut TextFont)>,
 ) {
     let Some(window) = windows.iter().next() else {
         return;
     };
-    let screen = window.size() / scale.0;
+    let unit = bindings.touch.unit(window.size());
+    let screen = window.size() / unit;
+    // Unités tactiles vers unités d'interface.
+    let size = unit / scale.0;
     for (button, children, mut node, mut fill, mut border, mut visibility) in &mut buttons {
         let shown = mode.0 && !overlay.is_open() && pad.offers(button.0);
         visibility.set_if_neq(super::shown(shown));
         let Some(place) = bindings.touch.buttons.get(&button.0).filter(|_| shown) else {
             continue;
         };
-        node.set_if_neq(disc(place.center(screen), place.radius));
+        node.set_if_neq(disc(place.center(screen) * size, place.radius * size));
         let lit = pad.is_lit(button.0);
         // Un aplat plein quand il est enfoncé : la couleur n'est pas le seul signe, le texte s'inverse.
         let (back, front) = if lit { (LIGHT, INK) } else { (INK, LIGHT) };
@@ -134,8 +139,12 @@ fn draw_buttons(
         })));
         border.set_if_neq(BorderColor::all(LIGHT.with_alpha(0.7)));
         for child in children {
-            if let Ok(mut color) = labels.get_mut(*child) {
+            if let Ok((mut color, mut font)) = labels.get_mut(*child) {
                 color.set_if_neq(TextColor(front));
+                let wanted = FontSize::Px(LABEL * size);
+                if font.font_size != wanted {
+                    font.font_size = wanted;
+                }
             }
         }
     }
@@ -160,7 +169,9 @@ fn draw_stick(
         return;
     };
     let layout = &bindings.touch;
-    let home = layout.stick_home(window.size() / scale.0);
+    let unit = layout.unit(window.size());
+    let size = unit / scale.0;
+    let home = layout.stick_home(window.size() / unit);
     let held = pad.stick();
     let (center, point) = held.unwrap_or((home, home));
     let offset = (point - center).clamp_length_max(layout.stick_radius * layout.sprint_reach);
@@ -171,11 +182,11 @@ fn draw_stick(
         visibility.set_if_neq(super::shown(mode.0 && !overlay.is_open()));
         let (place, back) = match part {
             Stick::Ring => (
-                disc(center, layout.stick_radius),
+                disc(center * size, layout.stick_radius * size),
                 INK.with_alpha(strength * 0.5),
             ),
             Stick::Knob => (
-                disc(center + offset, layout.stick_radius * KNOB),
+                disc((center + offset) * size, layout.stick_radius * KNOB * size),
                 LIGHT.with_alpha(if sprinting { 0.9 } else { strength * 0.6 }),
             ),
         };

@@ -52,7 +52,7 @@ jobs:
           wasm-bindgen --target web --no-typescript --remove-name-section \
             --out-dir site --out-name game \
             target/wasm32-unknown-unknown/release/game_app.wasm
-          cp web/index.html site/
+          cp web/* site/
           cp -r assets site/assets
           du -sh site site/*
 

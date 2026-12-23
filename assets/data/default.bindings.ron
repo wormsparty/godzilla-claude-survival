@@ -23,30 +23,42 @@
     // Réduction de la sensibilité, arme levée.
     aim_sensitivity: 0.55,
     stick_dead_zone: 0.12,
-    // Écran tactile. Distances en unités d'interface, les écrans bas les réduisent toutes ensemble.
+    // Écran tactile. Distances en unités tactiles : l'écran en compte `height` en hauteur.
     touch: (
-        stick_radius: 72.0,
-        stick_rest: (150.0, 140.0),
+        height: 400.0,
+        // Largeur minimale : un écran plus étroit réduit l'unité.
+        width: 710.0,
+        // Points d'écran par unité au plus, pour que les tablettes gardent des boutons sous le pouce.
+        largest_unit: 1.3,
+        stick_radius: 50.0,
+        stick_rest: (110.0, 105.0),
         stick_zone: 0.42,
         stick_dead_zone: 0.15,
         // Sprint au-delà de ce nombre de rayons.
         sprint_reach: 1.45,
-        // Degrés par point d'écran.
-        look_sensitivity: 0.28,
+        // Degrés par point d'écran, doigt lent.
+        look_sensitivity: 0.42,
+        // Réduction de la sensibilité, arme levée.
+        aim_sensitivity: 0.7,
+        // Un geste vif tourne davantage : vitesses du doigt (points par seconde) où l'effet commence
+        // et culmine, et multiplicateur atteint.
+        flick_speeds: (250.0, 1400.0),
+        flick_gain: 1.9,
         // Tolérance autour des boutons.
         reach: 1.15,
         // Distance du centre au coin (horizontale, verticale).
+        // Fire et Interact partagent la meilleure place : l'un sert arme levée, l'autre arme baissée.
         buttons: {
-            Fire: (corner: BottomRight, at: (95, 100), radius: 62),
-            Aim: (corner: BottomRight, at: (235, 75), radius: 50),
-            Dodge: (corner: BottomRight, at: (345, 70), radius: 42),
-            Reload: (corner: BottomRight, at: (235, 185), radius: 42),
-            Interact: (corner: BottomRight, at: (345, 180), radius: 46),
-            NextWeapon: (corner: BottomRight, at: (95, 220), radius: 42),
-            Heal: (corner: BottomRight, at: (95, 320), radius: 42),
-            Pause: (corner: TopRight, at: (55, 50), radius: 36),
-            Inventory: (corner: TopRight, at: (145, 50), radius: 36),
-            Lamp: (corner: TopRight, at: (235, 50), radius: 36),
+            Fire: (corner: BottomRight, at: (70, 78), radius: 54),
+            Interact: (corner: BottomRight, at: (70, 78), radius: 54),
+            Aim: (corner: BottomRight, at: (184, 62), radius: 44),
+            Dodge: (corner: BottomRight, at: (284, 56), radius: 38),
+            Reload: (corner: BottomRight, at: (170, 164), radius: 38),
+            NextWeapon: (corner: BottomRight, at: (64, 188), radius: 38),
+            Heal: (corner: BottomRight, at: (268, 152), radius: 38),
+            Inventory: (corner: TopRight, at: (52, 50), radius: 36),
+            Lamp: (corner: TopRight, at: (140, 50), radius: 36),
+            Pause: (corner: TopLeft, at: (52, 50), radius: 36),
         },
     ),
 )
